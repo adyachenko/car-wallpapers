@@ -1,0 +1,50 @@
+# /etc/systemd/system/wallpapers-api.service in LXC 131 (installed by server/deploy.sh).
+# `systemctl reload wallpapers-api` rebuilds catalog.json at once (tools/publish.py does it after a publish).
+[Unit]
+Description=Wallpapers catalog API: uploads, downloads, catalog.json
+After=network.target
+
+[Service]
+Type=simple
+User=wallpapers
+Group=wallpapers
+ExecStart=/usr/bin/python3 -I /opt/wallpapers-api/wallpapers_api.py \
+    --data /var/lib/wallpapers \
+    --official /var/www/wallpapers/official/official.json \
+    --public 127.0.0.1:8090 \
+    --admin 127.0.0.1:8091 \
+    --admin-origin http://192.168.3.33:8080
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+
+# /var/lib/wallpapers: db, incoming uploads, public/ (catalog.json, users/) read by nginx
+StateDirectory=wallpapers
+StateDirectoryMode=0711
+UMask=0027
+
+# sandbox: everything read-only except the state directory
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# ffmpeg runs inside this cgroup too: one transcode at a time, -threads 1. Each ffprobe/ffmpeg has its address
+# space capped and the highest OOM score (wallpapers_api.Media); if the cgroup still runs out, the kernel kills
+# that child and the service keeps running (OOMPolicy=continue) instead of being stopped by systemd.
+MemoryMax=400M
+OOMPolicy=continue
+CPUWeight=50
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

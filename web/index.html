@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Обои для магнитолы</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%230b1020%22/%3E%3Cpath d=%22M8 2v12M2 8h12M4 4l8 8M12 4l-8 8%22 stroke=%22%23ffc865%22 stroke-width=%221.6%22/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0b1020; --panel: #121a30; --line: #22304f; --text: #e6ecf8; --muted: #8fa0c2;
+    --accent: #ffc865; --chip: #1a2440; --chip-on: #ffc865; --chip-on-text: #1b1405;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 22px 28px 12px; border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .layout { display: grid; grid-template-columns: 220px 1fr; gap: 24px; padding: 20px 28px 40px; }
+  @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
+  aside h3 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); font-weight: 600; }
+  aside h3:first-child { margin-top: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { background: var(--chip); color: var(--text); border: 1px solid var(--line); border-radius: 999px;
+          padding: 4px 11px; font: inherit; font-size: 13px; cursor: pointer; }
+  .chip.on { background: var(--chip-on); color: var(--chip-on-text); border-color: var(--chip-on); }
+  .chip:disabled { opacity: .4; cursor: default; }
+  .chip .n { color: var(--muted); margin-left: 4px; font-size: 12px; }
+  .chip.on .n { color: inherit; opacity: .6; }
+  .reset { margin-top: 14px; background: none; border: 0; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; padding: 0; }
+  .toolbar { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .seg button { background: var(--chip); color: var(--text); border: 0; border-right: 1px solid var(--line);
+                padding: 6px 14px; font: inherit; font-size: 14px; cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button.on { background: var(--chip-on); color: var(--chip-on-text); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 18px; align-content: start; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: pointer;
+          transition: transform .12s, border-color .12s; }
+  .card:hover { transform: translateY(-2px); border-color: #3a4c78; }
+  .thumb { position: relative; aspect-ratio: 1920 / 720; background: #000; }
+  .thumb img, .thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .pixel { image-rendering: pixelated; }
+  .badge { position: absolute; left: 8px; top: 8px; z-index: 1; background: rgba(5, 9, 20, .72); color: #fff;
+           border-radius: 6px; padding: 1px 7px; font-size: 12px; }
+  .card .body { padding: 10px 12px 12px; }
+  .card .head { display: flex; gap: 10px; align-items: baseline; }
+  .card .title { font-weight: 600; }
+  .card .dl { margin-left: auto; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .card .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; }
+  .empty { color: var(--muted); padding: 40px 0; }
+  dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text);
+           padding: 0; width: min(1100px, 94vw); }
+  dialog::backdrop { background: rgba(3, 6, 14, .78); }
+  #dlg-media video, #dlg-media img { display: block; width: 100%; aspect-ratio: 1920 / 720; background: #000; object-fit: cover; }
+  dialog .body { padding: 16px 20px 20px; }
+  dialog h2 { margin: 0 0 6px; font-size: 20px; }
+  dialog p { margin: 0 0 10px; color: #c7d2ea; }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
+  .btn { background: var(--accent); color: var(--chip-on-text); border: 0; border-radius: 8px; padding: 8px 16px;
+         font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+  .btn.ghost { background: none; color: var(--text); border: 1px solid var(--line); }
+  .err { color: #ff8f8f; padding: 28px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Обои для магнитолы</h1>
+  <span class="sub" id="sub"></span>
+</header>
+<div class="layout">
+  <aside id="filters"></aside>
+  <main>
+    <div class="toolbar">
+      <div class="seg" id="kind"></div>
+      <div class="seg" id="sort"></div>
+    </div>
+    <div class="grid" id="grid"></div>
+  </main>
+</div>
+<dialog id="dlg">
+  <div id="dlg-media"></div>
+  <div class="body">
+    <h2 id="dlg-title"></h2>
+    <p id="dlg-desc"></p>
+    <div class="tags" id="dlg-tags"></div>
+    <div class="row">
+      <a class="btn" id="dlg-dl" download></a>
+      <span class="sub" id="dlg-meta"></span>
+      <button class="btn ghost" id="dlg-close" style="margin-left:auto">Закрыть</button>
+    </div>
+  </div>
+</dialog>
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  let cat;
+  try {
+    const r = await fetch('catalog.json', {cache: 'no-cache'});
+    cat = await r.json();
+    if (cat.format !== 3) throw new Error('формат каталога ' + cat.format);
+  } catch (e) {
+    document.body.append(el('div', 'err', 'Не удалось загрузить каталог: ' + e.message));
+    return;
+  }
+
+  function clientId() {
+    const key = 'wallpapers-client';
+    let id = localStorage.getItem(key);
+    if (!id || !/^[0-9a-f-]{36}$/.test(id)) {
+      if (crypto.randomUUID) id = crypto.randomUUID();
+      else {
+        const b = crypto.getRandomValues(new Uint8Array(16));
+        b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+        const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+        id = `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+      }
+      localStorage.setItem(key, id);
+    }
+    return id;
+  }
+
+  const tagTitle = Object.fromEntries(cat.tags.map(t => [t.id, t.title]));
+  const order = new Map(cat.items.map((it, n) => [it.id, n]));
+  const mb = (n) => (n / 1048576).toFixed(1).replace('.', ',') + ' МБ';
+  const ext = (it) => it.file.split('.').pop().toLowerCase();
+  const pixel = (it) => it.tags.includes('pixel-art') ? 'pixel' : '';
+  const KINDS = [['all', 'Все'], ['video', 'Живые'], ['image', 'Картинки']];
+  const SORTS = [['popular', 'Популярные'], ['new', 'Новые']];
+  const state = {tags: new Set(), kind: 'all', sort: 'popular'};
+
+  const videos = cat.items.filter(it => it.type === 'video').length;
+  $('sub').textContent = `${cat.items.length} заставок: ${videos} живых, ${cat.items.length - videos} картинок · 1920×720`;
+
+  function ofKind() { return cat.items.filter(it => state.kind === 'all' || it.type === state.kind); }
+  function visible() {
+    const items = ofKind().filter(it => [...state.tags].every(t => it.tags.includes(t)));
+    if (state.sort === 'popular') items.sort((a, b) => (b.downloads || 0) - (a.downloads || 0) || order.get(a.id) - order.get(b.id));
+    return items;
+  }
+
+  function renderSeg(box, options, key) {
+    box.replaceChildren();
+    for (const [id, title] of options) {
+      const b = el('button', state[key] === id ? 'on' : '', title);
+      b.onclick = () => { state[key] = id; render(); };
+      box.append(b);
+    }
+  }
+
+  function renderFilters() {
+    const box = $('filters'); box.replaceChildren();
+    const pool = ofKind();
+    const shown = visible();
+    for (const g of cat.tagGroups) {
+      const tags = cat.tags.filter(t => t.group === g.id && pool.some(it => it.tags.includes(t.id)));
+      if (!tags.length) continue;
+      box.append(el('h3', '', g.title));
+      const chips = el('div', 'chips');
+      for (const t of tags) {
+        const on = state.tags.has(t.id);
+        const n = shown.filter(it => it.tags.includes(t.id)).length;
+        const c = el('button', 'chip' + (on ? ' on' : ''), t.title);
+        c.append(el('span', 'n', String(n)));
+        c.disabled = !on && n === 0;
+        c.onclick = () => { on ? state.tags.delete(t.id) : state.tags.add(t.id); render(); };
+        chips.append(c);
+      }
+      box.append(chips);
+    }
+    if (state.tags.size) {
+      const r = el('button', 'reset', 'Сбросить теги');
+      r.onclick = () => { state.tags.clear(); render(); };
+      box.append(r);
+    }
+  }
+
+  function metaLine(it) {
+    return it.type === 'video' ? `${Math.round(it.duration)} с · ${mb(it.size)}` : `${ext(it).toUpperCase()} · ${mb(it.size)}`;
+  }
+
+  function renderGrid() {
+    const grid = $('grid'); grid.replaceChildren();
+    const items = visible();
+    if (!items.length) { grid.append(el('div', 'empty', 'Ничего не нашлось — сними часть тегов.')); return; }
+    for (const it of items) {
+      const card = el('div', 'card');
+      const th = el('div', 'thumb');
+      const img = el('img', pixel(it)); img.src = it.poster; img.alt = it.title; img.loading = 'lazy';
+      th.append(img);
+      if (it.type === 'video') {
+        th.append(el('span', 'badge', '▶ живые'));
+        card.onmouseenter = () => {
+          if (th.querySelector('video')) return;
+          const v = el('video', pixel(it)); v.src = it.file; v.muted = true; v.loop = true; v.autoplay = true; v.playsInline = true;
+          th.append(v);
+        };
+        card.onmouseleave = () => th.querySelector('video')?.remove();
+      }
+      card.onclick = () => open(it);
+      const body = el('div', 'body');
+      const head = el('div', 'head');
+      head.append(el('div', 'title', it.title), el('span', 'dl', `↓ ${it.downloads || 0}`));
+      body.append(head, el('div', 'meta', metaLine(it) + (it.source === 'user' ? ' · от пользователя' : '')));
+      const tags = el('div', 'tags');
+      it.tags.forEach(t => tags.append(el('span', 'tag', tagTitle[t] || t)));
+      body.append(tags);
+      card.append(th, body);
+      grid.append(card);
+    }
+  }
+
+  let current = null;
+  function open(it) {
+    current = it;
+    const box = $('dlg-media'); box.replaceChildren();
+    if (it.type === 'video') {
+      const v = el('video', pixel(it)); v.muted = true; v.loop = true; v.autoplay = true; v.playsInline = true; v.poster = it.poster; v.src = it.file;
+      box.append(v);
+    } else {
+      const img = el('img', pixel(it)); img.src = it.file; img.alt = it.title;
+      box.append(img);
+    }
+    $('dlg-title').textContent = it.title;
+    $('dlg-desc').textContent = it.description;
+    const tags = $('dlg-tags'); tags.replaceChildren();
+    it.tags.forEach(t => tags.append(el('span', 'tag', tagTitle[t] || t)));
+    const dl = $('dlg-dl');
+    dl.href = it.file;
+    dl.setAttribute('download', `${it.id}.${ext(it)}`);
+    dl.textContent = `Скачать ${ext(it).toUpperCase()}`;
+    $('dlg-meta').textContent = `${it.width}×${it.height} · ${metaLine(it)} · скачали ${it.downloads || 0}`;
+    $('dlg').showModal();
+  }
+  $('dlg-dl').onclick = () => {
+    if (!current) return;
+    navigator.sendBeacon('api/downloads', JSON.stringify({id: current.id, client: clientId()}));
+  };
+  $('dlg-close').onclick = () => $('dlg').close();
+  $('dlg').addEventListener('close', () => { $('dlg-media').replaceChildren(); current = null; });
+  $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) $('dlg').close(); });
+
+  function render() {
+    const pool = ofKind();
+    for (const t of [...state.tags]) if (!pool.some(it => it.tags.includes(t))) state.tags.delete(t);
+    renderSeg($('kind'), KINDS, 'kind');
+    renderSeg($('sort'), SORTS, 'sort');
+    renderFilters();
+    renderGrid();
+  }
+  render();
+})();
+</script>
+</body>
+</html>

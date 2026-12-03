@@ -1,0 +1,9 @@
+# /etc/nftables.d/wallpapers-egress.nft in LXC 131 (installed by server/install.sh, loaded through the include
+# in /etc/nftables.conf). The wallpapers user (wallpapers-api and its ffmpeg/ffprobe) talks over loopback only:
+# nginx reaches it on 127.0.0.1, and a decoder exploit gets neither the home network nor the internet.
+table inet wallpapers_egress {
+    chain output {
+        type filter hook output priority filter; policy accept;
+        meta skuid wallpapers oifname != "lo" counter reject
+    }
+}

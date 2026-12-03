@@ -1,0 +1,155 @@
+# Tag groups and tags. Wallpapers live in items/<id>.toml, the file in ../media/<id>.mp4|.png|.jpg.
+
+[[tagGroups]]
+id = "season"
+title = "Сезон"
+
+[[tagGroups]]
+id = "style"
+title = "Стиль"
+
+[[tagGroups]]
+id = "time"
+title = "Время"
+
+[[tagGroups]]
+id = "place"
+title = "Место"
+
+[[tagGroups]]
+id = "subject"
+title = "В кадре"
+
+[[tagGroups]]
+id = "motion"
+title = "Движение"
+
+[[tags]]
+id = "winter"
+title = "Зима"
+group = "season"
+
+[[tags]]
+id = "new-year"
+title = "Новый год"
+group = "season"
+
+[[tags]]
+id = "pixel-art"
+title = "Пиксель-арт"
+group = "style"
+
+[[tags]]
+id = "painting"
+title = "Живопись"
+group = "style"
+
+[[tags]]
+id = "photo"
+title = "Фотореализм"
+group = "style"
+
+[[tags]]
+id = "vector"
+title = "Вектор"
+group = "style"
+
+[[tags]]
+id = "abstract"
+title = "Абстракция"
+group = "style"
+
+[[tags]]
+id = "night"
+title = "Ночь"
+group = "time"
+
+[[tags]]
+id = "village"
+title = "Деревня"
+group = "place"
+
+[[tags]]
+id = "lake"
+title = "Озеро"
+group = "place"
+
+[[tags]]
+id = "forest"
+title = "Лес"
+group = "place"
+
+[[tags]]
+id = "railway"
+title = "Железная дорога"
+group = "place"
+
+[[tags]]
+id = "road"
+title = "Дорога"
+group = "place"
+
+[[tags]]
+id = "mountains"
+title = "Горы"
+group = "place"
+
+[[tags]]
+id = "sea"
+title = "Море"
+group = "place"
+
+[[tags]]
+id = "animals"
+title = "Животные"
+group = "subject"
+
+[[tags]]
+id = "transport"
+title = "Транспорт"
+group = "subject"
+
+[[tags]]
+id = "moon"
+title = "Луна"
+group = "subject"
+
+[[tags]]
+id = "aurora"
+title = "Северное сияние"
+group = "subject"
+
+[[tags]]
+id = "lighthouse"
+title = "Маяк"
+group = "subject"
+
+[[tags]]
+id = "christmas-tree"
+title = "Ёлка"
+group = "subject"
+
+[[tags]]
+id = "snowflakes"
+title = "Снежинки"
+group = "subject"
+
+[[tags]]
+id = "snowfall"
+title = "Снегопад"
+group = "motion"
+
+[[tags]]
+id = "smoke"
+title = "Дым"
+group = "motion"
+
+[[tags]]
+id = "lights"
+title = "Огни в окнах"
+group = "motion"
+
+[[tags]]
+id = "garland"
+title = "Гирлянда"
+group = "motion"

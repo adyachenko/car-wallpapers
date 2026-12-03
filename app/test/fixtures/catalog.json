@@ -1,0 +1,258 @@
+{
+  "format": 3,
+  "updated": "2026-12-03T12:00:00Z",
+  "tagGroups": [
+    {
+      "id": "season",
+      "title": "Сезон"
+    },
+    {
+      "id": "style",
+      "title": "Стиль"
+    },
+    {
+      "id": "time",
+      "title": "Время суток"
+    },
+    {
+      "id": "plot",
+      "title": "Сюжет"
+    }
+  ],
+  "tags": [
+    {
+      "id": "winter",
+      "title": "Зима",
+      "group": "season"
+    },
+    {
+      "id": "city",
+      "title": "Город",
+      "group": "season"
+    },
+    {
+      "id": "nature",
+      "title": "Природа",
+      "group": "season"
+    },
+    {
+      "id": "pixel-art",
+      "title": "Пиксель-арт",
+      "group": "style"
+    },
+    {
+      "id": "abstract",
+      "title": "Абстракция",
+      "group": "style"
+    },
+    {
+      "id": "realistic",
+      "title": "Реализм",
+      "group": "style"
+    },
+    {
+      "id": "night",
+      "title": "Ночь",
+      "group": "time"
+    },
+    {
+      "id": "day",
+      "title": "День",
+      "group": "time"
+    },
+    {
+      "id": "snowfall",
+      "title": "Снегопад",
+      "group": "plot"
+    }
+  ],
+  "items": [
+    {
+      "id": "winter-dusk",
+      "type": "image",
+      "title": "Зимние сумерки",
+      "description": "Градиент от ночной синевы к закатному золоту.",
+      "tags": [
+        "winter",
+        "abstract",
+        "night"
+      ],
+      "file": "files/winter-dusk.jpg",
+      "poster": "posters/winter-dusk.jpg",
+      "width": 1920,
+      "height": 720,
+      "size": 21890,
+      "sha256": "e8d30e33ad9fa54bb4a6960e2ff2c81a375ad77b9270ecdedbc8c7c4293b0c99",
+      "added": "2026-12-12T12:00:00Z",
+      "downloads": 3,
+      "source": "official"
+    },
+    {
+      "id": "u-city-lights",
+      "type": "image",
+      "title": "Огни города",
+      "description": "Фрактал в цветах ночного города: картинка пользователя.",
+      "tags": [
+        "city",
+        "abstract",
+        "night"
+      ],
+      "file": "files/u-city-lights.jpg",
+      "poster": "posters/u-city-lights.jpg",
+      "width": 1920,
+      "height": 720,
+      "size": 266431,
+      "sha256": "4999420a1cd458441f01da20dfef8481dbdb24ccf3e300b9493c16b000cd40f0",
+      "added": "2026-12-11T12:00:00Z",
+      "downloads": 0,
+      "source": "user"
+    },
+    {
+      "id": "nature-cells",
+      "type": "image",
+      "title": "Зелёные клетки",
+      "description": "Игра «Жизнь» зелёным по тёмному, картинка в png.",
+      "tags": [
+        "nature",
+        "pixel-art",
+        "day"
+      ],
+      "file": "files/nature-cells.png",
+      "poster": "posters/nature-cells.jpg",
+      "width": 1920,
+      "height": 720,
+      "size": 106743,
+      "sha256": "07170e75cc5c5830243b422c1fc6e184c33481d1b955a98658d2d08e02f7947c",
+      "added": "2026-12-10T12:00:00Z",
+      "downloads": 9,
+      "source": "official"
+    },
+    {
+      "id": "winter-snowfield",
+      "type": "video",
+      "title": "Снежное поле",
+      "description": "Клеточный автомат рисует сугробы, которые медленно сползают вниз.",
+      "tags": [
+        "winter",
+        "pixel-art",
+        "snowfall",
+        "night"
+      ],
+      "file": "files/winter-snowfield.mp4",
+      "poster": "posters/winter-snowfield.jpg",
+      "width": 1920,
+      "height": 720,
+      "duration": 6.0,
+      "size": 380067,
+      "sha256": "0d14a4272b8f51495a0e2950ad677675732f9f4627e5a26250854dd5371389a5",
+      "added": "2026-12-09T12:00:00Z",
+      "downloads": 12,
+      "source": "official"
+    },
+    {
+      "id": "winter-aurora",
+      "type": "video",
+      "title": "Северное сияние",
+      "description": "Плавные переливы цвета, как сияние над тундрой.",
+      "tags": [
+        "winter",
+        "abstract",
+        "night"
+      ],
+      "file": "files/winter-aurora.mp4",
+      "poster": "posters/winter-aurora.jpg",
+      "width": 1920,
+      "height": 720,
+      "duration": 6.0,
+      "size": 95164,
+      "sha256": "e0e1730cc862416a9b32f3228e63be15156a7eaa9f49c0de7867d54a344838a2",
+      "added": "2026-12-08T12:00:00Z",
+      "downloads": 3,
+      "source": "official"
+    },
+    {
+      "id": "city-night-grid",
+      "type": "video",
+      "title": "Ночная сетка",
+      "description": "Тестовая таблица в приглушённых цветах: город после полуночи.",
+      "tags": [
+        "city",
+        "abstract",
+        "night"
+      ],
+      "file": "files/city-night-grid.mp4",
+      "poster": "posters/city-night-grid.jpg",
+      "width": 1920,
+      "height": 720,
+      "duration": 6.0,
+      "size": 261165,
+      "sha256": "a0ad492970c6e16ffcd7bb9be19df373186f01886c0ea988529917d4f9e97942",
+      "added": "2026-12-07T12:00:00Z",
+      "downloads": 0,
+      "source": "official"
+    },
+    {
+      "id": "city-neon-life",
+      "type": "video",
+      "title": "Неоновая жизнь",
+      "description": "Игра «Жизнь» неоновыми клетками, крупный пиксель.",
+      "tags": [
+        "city",
+        "pixel-art",
+        "night"
+      ],
+      "file": "files/city-neon-life.mp4",
+      "poster": "posters/city-neon-life.jpg",
+      "width": 1920,
+      "height": 720,
+      "duration": 6.0,
+      "size": 1510662,
+      "sha256": "a1f7f292ad3cdce890999dba83ecbca74aaabe301a4dfb59daf7b6296f5ed85c",
+      "added": "2026-12-06T12:00:00Z",
+      "downloads": 27,
+      "source": "official"
+    },
+    {
+      "id": "nature-mandelbrot",
+      "type": "video",
+      "title": "Фрактальный лес",
+      "description": "Множество Мандельброта в бесконечном приближении.",
+      "tags": [
+        "nature",
+        "abstract",
+        "day"
+      ],
+      "file": "files/nature-mandelbrot.mp4",
+      "poster": "posters/nature-mandelbrot.jpg",
+      "width": 1920,
+      "height": 720,
+      "duration": 6.0,
+      "size": 536377,
+      "sha256": "15e52ad79a8e137aa9b184bfad4dd41810e6434e54b5a00f02f3e47f8f378198",
+      "added": "2026-12-05T12:00:00Z",
+      "downloads": 1,
+      "source": "official"
+    },
+    {
+      "id": "nature-sea-big",
+      "type": "video",
+      "title": "Шумное море",
+      "description": "Крупный файл с шумом — на нём видно прогресс скачивания.",
+      "tags": [
+        "nature",
+        "realistic",
+        "day"
+      ],
+      "file": "files/nature-sea-big.mp4",
+      "poster": "posters/nature-sea-big.jpg",
+      "width": 1920,
+      "height": 720,
+      "duration": 8.0,
+      "size": 1448843,
+      "sha256": "31a0a8d2854a84c0260f2199a10015f392c29abdd642a2f2ba3a7f6bc11907eb",
+      "added": "2026-12-04T12:00:00Z",
+      "downloads": 0,
+      "source": "official"
+    }
+  ]
+}
