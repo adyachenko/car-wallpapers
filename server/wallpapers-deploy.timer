@@ -1,0 +1,13 @@
+# /etc/systemd/system/wallpapers-deploy.timer in LXC 131 (installed by server/install.sh, not enabled by it):
+#   systemctl enable --now wallpapers-deploy.timer
+[Unit]
+Description=Wallpapers: look for a new commit on main every 2 minutes
+
+[Timer]
+OnActiveSec=1min
+OnBootSec=2min
+OnUnitInactiveSec=2min
+RandomizedDelaySec=15s
+
+[Install]
+WantedBy=timers.target

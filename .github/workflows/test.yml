@@ -1,0 +1,56 @@
+# Lint, service tests, app tests and an APK build on every push and pull request. LXC 131 installs a commit of main
+# only after the check run "test" of this workflow has succeeded (server/autodeploy.py): keep the workflow and the
+# job named test. No release key here: the APK is signed with a throwaway one (app/build.sh --dev-key); releases are
+# published by tools/release.py from the laptop.
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: ruff
+        run: |
+          pip install --quiet ruff
+          ruff check server tools
+
+      # wallpapers-api runs ffprobe/ffmpeg under prlimit (util-linux, already on the runner)
+      - name: ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+
+      - name: Service and deploy tests
+        run: python3 -m unittest -v server/api/test_wallpapers_api.py server/test_autodeploy.py
+
+      - name: Android SDK
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" --install "build-tools;35.0.0" "platforms;android-35" > /dev/null
+
+      - name: App logic tests
+        run: app/test.sh
+
+      - name: APK (dev key)
+        run: app/build.sh --dev-key

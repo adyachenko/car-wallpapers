@@ -204,7 +204,7 @@
       const body = el('div', 'body');
       const head = el('div', 'head');
       head.append(el('div', 'title', it.title), el('span', 'dl', `↓ ${it.downloads || 0}`));
-      body.append(head, el('div', 'meta', metaLine(it) + (it.source === 'user' ? ' · от пользователя' : '')));
+      body.append(head, el('div', 'meta', metaLine(it)));
       const tags = el('div', 'tags');
       it.tags.forEach(t => tags.append(el('span', 'tag', tagTitle[t] || t)));
       body.append(tags);

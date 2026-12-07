@@ -1,6 +1,7 @@
 build/
 app/build/
-dist/
 .DS_Store
 media/
 app/test/fixtures/files/
+__pycache__/
+.serena/

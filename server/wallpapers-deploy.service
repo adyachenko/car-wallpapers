@@ -1,0 +1,13 @@
+# /etc/systemd/system/wallpapers-deploy.service in LXC 131 (installed by server/install.sh): one pull-deploy run,
+# started by wallpapers-deploy.timer. Root: it runs server/install.sh of the new commit.
+[Unit]
+Description=Wallpapers: install main from GitHub once its tests have passed
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/wallpapers-deploy/autodeploy.py
+StateDirectory=wallpapers-deploy
+StateDirectoryMode=0700
+TimeoutStartSec=20min

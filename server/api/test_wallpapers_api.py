@@ -33,6 +33,47 @@ def probe(path):
     return json.loads(out)
 
 
+def frames(path):
+    """MD5 of every decoded frame."""
+    out = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-f", "framemd5", "-"],
+                         check=True, capture_output=True, text=True).stdout
+    return [ln.rsplit(",", 1)[1].strip() for ln in out.splitlines() if ln and not ln.startswith("#")]
+
+
+def packets(path):
+    """MD5 of every coded video packet."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_packets", "-show_data_hash", "MD5",
+                          "-show_entries", "packet=data_hash", "-of", "csv=p=0", str(path)],
+                         check=True, capture_output=True, text=True).stdout
+    return out.split()
+
+
+def png_bytes(w=1920, h=720, colour=2, extra=(), seed=0):
+    """A pixel-art PNG (8x8 blocks) with only IHDR, IDAT and IEND, plus the extra (type, data) chunks after IHDR."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    channels = {2: 3, 6: 4}[colour]
+    palette = [bytes([(37 * i + 11 * seed) % 256, (91 * i) % 256, (53 * i + seed) % 256, 255][:channels]) * 8
+               for i in range(7)]
+    rows = [b"\0" + b"".join(palette[(x + 3 * (y // 8)) % 7] for x in range(w // 8)) for y in range(h)]
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, colour, 0, 0, 0))
+            + b"".join(chunk(k, d) for k, d in extra) + chunk(b"IDAT", zlib.compress(b"".join(rows)))
+            + chunk(b"IEND", b""))
+
+
+def exif(orientation):
+    """An APP1 Exif segment with only the Orientation tag."""
+    tiff = b"MM\0\x2a" + struct.pack(">IH", 8, 1) + struct.pack(">HHIHH", 0x0112, 3, 1, orientation, 0) + b"\0" * 4
+    payload = b"Exif\0\0" + tiff
+    return b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
+
+
+def with_jpeg_segments(jpeg, *segments):
+    """The JPEG with segments inserted right after SOI."""
+    return jpeg[:2] + b"".join(segments) + jpeg[2:]
+
+
 class ApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -59,29 +100,14 @@ class ApiTest(unittest.TestCase):
 
     def setUp(self):
         self.dir = pathlib.Path(tempfile.mkdtemp(prefix="run-", dir=self.tmp))
-        official = self.dir / "official.json"
-        self.official_sha = hashlib.sha256((self.media / "b.jpg").read_bytes()).hexdigest()
-        official.write_text(json.dumps({
-            "format": 3,
-            "tagGroups": [{"id": "season", "title": "Сезон"}, {"id": "time", "title": "Время"}],
-            "tags": [{"id": "winter", "title": "Зима", "group": "season"},
-                     {"id": "night", "title": "Ночь", "group": "time"}],
-            "items": [
-                {"id": "winter-old", "type": "image", "title": "Старая", "description": "", "tags": ["winter"],
-                 "file": "official/files/winter-old.jpg", "poster": "official/posters/winter-old.jpg",
-                 "width": 1920, "height": 720, "size": 10, "sha256": self.official_sha,
-                 "added": "2026-01-01T00:00:00Z"},
-                {"id": "winter-new", "type": "video", "title": "Новая", "description": "", "tags": ["night"],
-                 "file": "official/files/winter-new.mp4", "poster": "official/posters/winter-new.jpg",
-                 "width": 1920, "height": 720, "duration": 20.0, "size": 10, "sha256": "0" * 64,
-                 "added": "2026-02-01T00:00:00Z"},
-            ]}))
-        self.cfg = api.Config(data=self.dir / "data", official=official, public_addr=("127.0.0.1", 0),
+        self.catalog_sha = hashlib.sha256((self.media / "b.jpg").read_bytes()).hexdigest()
+        self.cfg = api.Config(data=self.dir / "data", public_addr=("127.0.0.1", 0),
                               admin_addr=("127.0.0.1", 0), admin_origins=(ORIGIN,), max_video=2 * api.MiB,
                               max_image=1 * api.MiB, max_duration=2.5, per_client=2, queue_items=4,
                               queue_bytes=20 * api.MiB, min_free=0, rebuild_interval=0.3, read_timeout=5,
                               per_ip=100)
         self.app = api.App(self.cfg)
+        self.seed()
         self.app.start()
         self.servers = api.serve(self.app)
         self.pub = self.servers[0].server_address[1]
@@ -95,6 +121,19 @@ class ApiTest(unittest.TestCase):
         self.app.stop()
 
     # ---------- helpers ----------
+
+    def seed(self):
+        """Two tag groups, two tags and two wallpapers already in the catalog."""
+        db = self.app.store
+        for n, (gid, title) in enumerate((("season", "Сезон"), ("time", "Время"))):
+            db.run("INSERT INTO tag_groups (id, title, pos) VALUES (?, ?, ?)", (gid, title, n))
+        for tid, title, grp in (("winter", "Зима", "season"), ("night", "Ночь", "time")):
+            db.run("INSERT INTO tags (id, title, grp, pos) VALUES (?, ?, ?, 0)", (tid, title, grp))
+        for row in (("winter-old", "image", "Старая", '["winter"]', "jpg", None, self.catalog_sha,
+                     "2026-01-01T00:00:00Z"),
+                    ("winter-new", "video", "Новая", '["night"]', "mp4", 20.0, "0" * 64, "2026-02-01T00:00:00Z")):
+            db.run("INSERT INTO items (id, upload, type, title, description, tags, ext, width, height, duration, size, "
+                   "sha256, added) VALUES (?, NULL, ?, ?, '', ?, ?, 1920, 720, ?, 10, ?, ?)", row)
 
     def req(self, port, method, path, body=None, headers=None):
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
@@ -285,7 +324,7 @@ class ApiTest(unittest.TestCase):
         st, j = self.upload("a.png", "image/png")
         self.assertEqual(st, 201)
         self.assertEqual(self.upload("a.png", "image/png", client=str(uuid.uuid4()))[0], 409)
-        self.assertEqual(self.upload("b.jpg", "image/jpeg")[0], 409)  # same sha256 as an official item
+        self.assertEqual(self.upload("b.jpg", "image/jpeg")[0], 409)  # same sha256 as a catalog item
         self.assertEqual(self.admin("POST", f"/api/admin/uploads/{j['id']}/reject", {"reason": "нет"})[0], 200)
         self.assertEqual(self.upload("a.png", "image/png")[0], 201)
 
@@ -454,13 +493,14 @@ class ApiTest(unittest.TestCase):
         row = self.approve(j["id"], title="  Ночной\tтест  ")
         self.assertEqual(row["status"], "approved", row)
         item_id = row["item"]
-        self.assertRegex(item_id, r"^u-[0-9a-f]{8}$")
+        self.assertRegex(item_id, r"^w-[0-9a-f]{8}$")
         self.assertFalse(src.exists())
         cat = self.catalog()
         self.assertEqual(cat["format"], 3)
         it = next(i for i in cat["items"] if i["id"] == item_id)
-        self.assertEqual((it["type"], it["source"], it["title"], it["tags"]), ("video", "user", "Ночной тест", ["night"]))
-        self.assertEqual((it["file"], it["poster"]), (f"users/files/{item_id}.mp4", f"users/posters/{item_id}.jpg"))
+        self.assertEqual((it["type"], it["title"], it["tags"]), ("video", "Ночной тест", ["night"]))
+        self.assertNotIn("source", it)
+        self.assertEqual((it["file"], it["poster"]), (f"files/{item_id}.mp4", f"posters/{item_id}.jpg"))
         f = self.app.public / it["file"]
         self.assertEqual((it["size"], it["sha256"]), (f.stat().st_size, hashlib.sha256(f.read_bytes()).hexdigest()))
         self.assertEqual(it["downloads"], 0)
@@ -541,7 +581,7 @@ class ApiTest(unittest.TestCase):
         self.app.build_catalog()
         self.assertIn("u-0000beef", [i["id"] for i in self.catalog()["items"]])
         self.assertEqual(self.admin("POST", f"/api/admin/uploads/{j['id']}/reject", {})[0], 200)
-        self.assertEqual(self.app.store.all("SELECT * FROM items"), [])
+        self.assertEqual(self.app.store.all("SELECT * FROM items WHERE upload IS NOT NULL"), [])
         self.assertEqual(list(self.app.files.iterdir()) + list(self.app.posters.iterdir()), [])
         self.assertNotIn("u-0000beef", [i["id"] for i in self.catalog()["items"]])
 
@@ -609,11 +649,14 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(next(i for i in self.catalog()["items"] if i["id"] == item_id)["title"], "Новое")
         self.assertEqual(self.req(self.pub, "POST", "/api/downloads", {"id": item_id, "client": self.client})[0], 204)
         _, items = self.admin("GET", "/api/admin/items")
-        self.assertEqual([(i["id"], i["downloads"]) for i in items["items"]], [(item_id, 1)])
+        self.assertEqual({i["id"]: i["downloads"] for i in items["items"]},
+                         {item_id: 1, "winter-old": 0, "winter-new": 0})
         self.assertEqual(self.admin("DELETE", f"/api/admin/items/{item_id}")[0], 204)
         self.assertNotIn(item_id, [i["id"] for i in self.catalog()["items"]])
         self.assertEqual(list(self.app.files.iterdir()) + list(self.app.posters.iterdir()), [])
         self.assertEqual(self.app.store.all("SELECT * FROM downloads"), [])
+        self.assertEqual(self.admin("DELETE", "/api/admin/items/winter-new")[0], 204)  # a wallpaper with no upload
+        self.assertEqual([i["id"] for i in self.catalog()["items"]], ["winter-old"])
         _, mine = self.req(self.pub, "GET", f"/api/uploads?client={self.client}")
         self.assertEqual(mine["uploads"][0]["status"], "rejected")
         self.assertEqual(self.req(self.pub, "POST", "/api/downloads", {"id": item_id, "client": self.client})[0], 404)
@@ -655,23 +698,188 @@ class ApiTest(unittest.TestCase):
         self.assertEqual({i["id"]: i["downloads"] for i in self.catalog()["items"]}["winter-old"], 1)
         self.assertGreaterEqual(self.catalog()["updated"], before)
 
-    def test_catalog_order_and_official_reload(self):
+    def test_catalog_order_tags_and_no_source(self):
         _, j = self.upload("a.png", "image/png")
         item_id = self.approve(j["id"])["item"]
-        cat = self.catalog()
+        # a tag that is not in the dictionary stays out of catalog.json
+        self.app.store.run("UPDATE items SET tags = ? WHERE id = 'winter-old'", ('["gone", "winter"]',))
+        cat = self.app.build_catalog()
+        self.assertEqual(cat, self.catalog())
         self.assertEqual([i["id"] for i in cat["items"]], [item_id, "winter-new", "winter-old"])
-        self.assertEqual([i["source"] for i in cat["items"]], ["user", "official", "official"])
-        self.assertEqual([t["id"] for t in cat["tags"]], ["winter", "night"])
-        off = json.loads(self.cfg.official.read_text())
-        off["items"] = off["items"][:1]
-        off["tags"] = off["tags"][:1]
-        self.cfg.official.write_text(json.dumps(off))
-        self.app.build_catalog()
-        cat = self.catalog()
-        self.assertEqual([i["id"] for i in cat["items"]], [item_id, "winter-old"])
-        self.assertEqual(cat["items"][0]["tags"], [])  # "night" is gone from the tag list
-        self.assertEqual(self.req(self.pub, "POST", "/api/downloads", {"id": "winter-new", "client": self.client})[0],
-                         404)
+        self.assertEqual(cat["items"][2]["tags"], ["winter"])
+        self.assertFalse(any("source" in i for i in cat["items"]))
+        self.assertEqual((cat["items"][2]["file"], cat["items"][2]["poster"]),
+                         ("files/winter-old.jpg", "posters/winter-old.jpg"))
+        self.assertEqual(cat["tagGroups"], [{"id": "season", "title": "Сезон"}, {"id": "time", "title": "Время"}])
+        self.assertEqual(cat["tags"], [{"id": "winter", "title": "Зима", "group": "season"},
+                                       {"id": "night", "title": "Ночь", "group": "time"}])
+
+    def test_tags_admin(self):
+        st, g = self.admin("POST", "/api/admin/tag-groups", {"title": "Место"})
+        self.assertEqual((st, g), (201, {"id": "mesto", "title": "Место"}))
+        self.assertEqual(self.admin("POST", "/api/admin/tag-groups", {"title": "Место"})[1]["id"], "mesto-2")
+        self.assertEqual(self.admin("DELETE", "/api/admin/tag-groups/mesto-2")[0], 204)
+        st, t = self.admin("POST", "/api/admin/tags", {"title": "Железная дорога", "group": "mesto"})
+        self.assertEqual((st, t), (201, {"id": "zheleznaya-doroga", "title": "Железная дорога", "group": "mesto"}))
+        st, t = self.admin("POST", "/api/admin/tags", {"title": "Снег", "group": "season", "position": 0})
+        self.assertEqual((st, t["id"]), (201, "sneg"))
+        self.assertEqual(self.admin("POST", "/api/admin/tags", {"title": "x", "group": "nope"})[0], 400)
+        self.assertEqual(self.admin("POST", "/api/admin/tags", {"title": " ", "group": "season"})[0], 400)
+        self.assertEqual(self.admin("POST", "/api/admin/tags", {"title": "x", "group": "season", "position": -1})[0],
+                         400)
+        self.assertEqual(self.admin("POST", "/api/admin/tags", {"title": "x", "group": "season"}, origin=None)[0], 403)
+        tags = lambda: [(t["id"], t["group"]) for t in self.catalog()["tags"]]  # noqa: E731
+        self.assertEqual(tags(), [("sneg", "season"), ("winter", "season"), ("night", "time"),
+                                  ("zheleznaya-doroga", "mesto")])
+        # renaming keeps the id; moving to another group puts the tag at the given place there
+        st, t = self.admin("PATCH", "/api/admin/tags/winter", {"title": "Зима снежная", "group": "time", "position": 1})
+        self.assertEqual((st, t), (200, {"id": "winter", "title": "Зима снежная", "group": "time"}))
+        self.assertEqual(tags(), [("sneg", "season"), ("night", "time"), ("winter", "time"),
+                                  ("zheleznaya-doroga", "mesto")])
+        self.assertEqual(self.admin("PATCH", "/api/admin/tags/winter", {"position": 0})[0], 200)
+        self.assertEqual(self.admin("PATCH", "/api/admin/tag-groups/mesto", {"position": 0, "title": "Места"})[0], 200)
+        self.assertEqual(self.catalog()["tagGroups"][0], {"id": "mesto", "title": "Места"})
+        self.assertEqual(tags(), [("zheleznaya-doroga", "mesto"), ("sneg", "season"), ("winter", "time"),
+                                  ("night", "time")])
+        self.assertEqual(self.admin("PATCH", "/api/admin/tags/winter", {})[0], 400)
+        self.assertEqual(self.admin("PATCH", "/api/admin/tags/nope", {"title": "x"})[0], 404)
+        # a group with tags stays; deleting a tag takes it off the wallpapers and the pending uploads
+        st, j = self.admin("DELETE", "/api/admin/tag-groups/time")
+        self.assertEqual((st, j["error"]), (409, "conflict"))
+        _, up = self.upload("a.png", "image/png", tags="winter")
+        _, items = self.admin("GET", "/api/admin/items")
+        self.assertEqual({t["id"]: t["items"] for t in items["tags"]},
+                         {"zheleznaya-doroga": 0, "sneg": 0, "winter": 1, "night": 1})
+        self.assertEqual(self.admin("DELETE", "/api/admin/tags/winter"), (200, {"id": "winter", "items": 1}))
+        self.assertEqual(next(i for i in self.catalog()["items"] if i["id"] == "winter-old")["tags"], [])
+        self.assertEqual(self.app.store.one("SELECT tags FROM items WHERE id = 'winter-old'")["tags"], "[]")
+        _, adm = self.admin("GET", "/api/admin/uploads?status=pending")
+        self.assertEqual(adm["uploads"][0]["tags"], [])
+        self.assertEqual(self.admin("DELETE", "/api/admin/tags/night")[0], 200)
+        self.assertEqual(self.admin("DELETE", "/api/admin/tag-groups/time")[0], 204)
+        self.assertEqual([g["id"] for g in self.catalog()["tagGroups"]], ["mesto", "season"])
+        self.assertEqual(self.app.store.all("SELECT id, pos FROM tag_groups ORDER BY pos"),
+                         [{"id": "mesto", "pos": 0}, {"id": "season", "pos": 1}])
+
+    # ---------- files kept as they are ----------
+
+    def test_clean_png_and_jpeg(self):
+        plain = png_bytes()
+        self.assertEqual(api.clean_png(plain), plain)
+        self.assertEqual(api.clean_png(png_bytes(extra=[(b"tEXt", b"Author\0secret"), (b"tIME", b"\x07\xea\1\1\0\0\0")])),
+                         plain)
+        self.assertEqual(api.clean_png(plain + b"trailing junk"), plain)
+        self.assertIsNone(api.clean_png(png_bytes(extra=[(b"tRNS", b"\0\0\0\0\0\0")])))  # transparency
+        self.assertIsNone(api.clean_png(png_bytes(w=1920, h=721)))
+        self.assertIsNone(api.clean_png(png_bytes(colour=6)))  # RGBA
+        broken = bytearray(plain)
+        broken[50] ^= 1  # inside IDAT: its CRC no longer matches
+        self.assertIsNone(api.clean_png(bytes(broken)))
+        jpg = self.dir / "j.jpg"
+        ff("-f", "lavfi", "-i", "testsrc2=size=1920x720", "-frames:v", "1", "-flags:v", "+bitexact", str(jpg))
+        base = jpg.read_bytes()
+        self.assertEqual(api.clean_jpeg(base), base)
+        self.assertEqual(api.clean_jpeg(with_jpeg_segments(base, exif(1)) + b"tail"), base)
+        self.assertIsNone(api.clean_jpeg(with_jpeg_segments(base, exif(6))))  # rotated by EXIF
+        self.assertEqual(api.clean_jpeg(base + base), base)  # a decoder shows the first picture only
+        ff("-f", "lavfi", "-i", "testsrc2=size=1280x720", "-frames:v", "1", str(self.dir / "s.jpg"))
+        self.assertIsNone(api.clean_jpeg((self.dir / "s.jpg").read_bytes()))
+
+    def test_fitting_png_is_kept(self):
+        dirty = png_bytes(extra=[(b"tEXt", b"Author\0secret")], seed=1)
+        (self.dir / "dirty.png").write_bytes(dirty)
+        _, j = self.upload("dirty.png", "image/png", data=dirty)
+        row = self.approve(j["id"])
+        self.assertEqual(row["status"], "approved", row)
+        it = next(i for i in self.catalog()["items"] if i["id"] == row["item"])
+        out = (self.app.public / it["file"]).read_bytes()
+        self.assertEqual(out, png_bytes(seed=1))  # the same chunks minus tEXt: pixels were not recoded
+        self.assertNotEqual(it["sha256"], hashlib.sha256(dirty).hexdigest())
+        self.assertEqual(it["sha256"], hashlib.sha256(out).hexdigest())
+        self.assertEqual(frames(self.app.public / it["file"]), frames(self.dir / "dirty.png"))
+
+    def test_fitting_jpeg_is_kept_and_others_recoded(self):
+        src = self.dir / "k.jpg"
+        ff("-f", "lavfi", "-i", "testsrc2=size=1920x720", "-frames:v", "1", "-q:v", "9", "-flags:v", "+bitexact",
+           str(src))
+        base = src.read_bytes()
+        dirty = with_jpeg_segments(base, exif(1), b"\xff\xfe\x00\x08secret")
+        rotated = with_jpeg_segments(base, exif(6))
+        for data, kept in ((dirty, True), (rotated, False)):
+            with self.subTest(kept=kept):
+                _, j = self.upload("k.jpg", "image/jpeg", data=data, client=str(uuid.uuid4()))
+                row = self.approve(j["id"])
+                self.assertEqual(row["status"], "approved", row)
+                out = (self.app.files / f"{row['item']}.jpg").read_bytes()
+                self.assertNotIn(b"secret", out)
+                self.assertEqual(out == base, kept)
+
+    def test_fitting_video_is_remuxed(self):
+        src = self.dir / "fit.mp4"
+        ff("-f", "lavfi", "-i", "testsrc2=size=1920x720:rate=10", "-f", "lavfi", "-i", "sine=frequency=440",
+           "-t", "1", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "35", "-pix_fmt", "yuv420p", "-c:a", "aac",
+           "-shortest", "-metadata", "title=secret", str(src))
+        _, j = self.upload("fit.mp4", "video/mp4", data=src.read_bytes())
+        row = self.approve(j["id"])
+        self.assertEqual(row["status"], "approved", row)
+        out = self.app.files / f"{row['item']}.mp4"
+        p = probe(out)
+        self.assertEqual([(s["codec_type"], s["codec_name"]) for s in p["streams"]], [("video", "h264")])
+        self.assertNotIn(b"secret", out.read_bytes())
+        self.assertEqual(packets(out), packets(src))  # the coded frames are the source's, byte for byte
+        self.assertEqual(frames(out), frames(src))
+
+    def test_unfitting_video_is_recoded(self):
+        src = self.dir / "444.mp4"
+        ff("-f", "lavfi", "-i", "testsrc2=size=1920x720:rate=10", "-t", "0.5", "-c:v", "libx264", "-preset",
+           "ultrafast", "-crf", "35", "-pix_fmt", "yuv444p", str(src))
+        _, j = self.upload("444.mp4", "video/mp4", data=src.read_bytes())
+        row = self.approve(j["id"])
+        self.assertEqual(row["status"], "approved", row)
+        out = self.app.files / f"{row['item']}.mp4"
+        s = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", str(out)],
+                           check=True, capture_output=True, text=True).stdout.strip()
+        self.assertEqual(s, "yuv420p")
+        self.assertNotEqual(packets(out), packets(src))
+
+    def test_broken_fitting_video_fails(self):
+        src = self.dir / "broken.mp4"
+        ff("-f", "lavfi", "-i", "testsrc2=size=1920x720:rate=10", "-t", "2", "-c:v", "libx264", "-preset",
+           "ultrafast", "-crf", "35", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(src))
+        data = bytearray(src.read_bytes())
+        mdat = data.index(b"mdat")
+        at = mdat + (len(data) - mdat) // 2
+        data[at:at + 4096] = bytes(range(256)) * 16  # the container stays readable, slices do not
+        _, j = self.upload("broken.mp4", "video/mp4", data=bytes(data))
+        row = self.approve(j["id"])
+        self.assertEqual(row["status"], "failed", row)
+        self.assertTrue(row["error"].startswith("decode:"), row["error"])
+        self.assertEqual(list(self.app.files.iterdir()), [])
+
+    # ---------- uploads from the moderation page ----------
+
+    def admin_upload(self, data, ctype, origin=ORIGIN, **query):
+        q = api.urllib.parse.urlencode({"title": "С модерации", **query})
+        headers = {"Content-Type": ctype, **({"Origin": origin} if origin else {})}
+        return self.req(self.adm, "POST", f"/api/admin/uploads?{q}", data, headers)
+
+    def test_admin_upload_goes_straight_to_the_catalog(self):
+        self.app.cfg.per_client = 0  # moderation uploads are not counted against the public queue
+        data = png_bytes(seed=2)
+        self.assertEqual(self.admin_upload(data, "image/png", origin=None)[0], 403)
+        self.assertEqual(self.admin_upload(data, "image/png", tags="bogus")[0], 400)
+        self.assertEqual(self.admin_upload(data, "text/plain")[0], 415)
+        self.assertEqual(self.admin_upload(b"\0" * (api.MiB + 1), "image/png")[0], 413)
+        st, j = self.admin_upload(data, "image/png", tags="winter,night", description="Пиксели", name="/x/p.png")
+        self.assertEqual((st, j["status"]), (202, "processing"), j)
+        row = self.wait_status(j["id"])
+        self.assertEqual(row["status"], "approved", row)
+        it = next(i for i in self.catalog()["items"] if i["id"] == row["item"])
+        self.assertEqual((it["title"], it["description"], it["tags"]), ("С модерации", "Пиксели", ["winter", "night"]))
+        self.assertEqual((self.app.public / it["file"]).read_bytes(), data)
+        self.assertEqual((row["client"], row["ip"], row["name"]), ("", "", "p.png"))
+        self.assertEqual(self.admin_upload(data, "image/png")[0], 409)
+        self.assertEqual(self.req(self.pub, "POST", "/api/admin/uploads", data, {"Content-Type": "image/png"})[0], 404)
 
 
 if __name__ == "__main__":

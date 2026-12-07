@@ -47,6 +47,21 @@
   .status.failed { background: #45202a; color: var(--bad); }
   .error { color: var(--bad); font-size: 13px; white-space: pre-wrap; margin-top: 6px; }
   .empty { color: var(--muted); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .upload { display: grid; grid-template-columns: minmax(280px, 480px) 1fr; gap: 18px; }
+  @media (max-width: 900px) { .upload { grid-template-columns: 1fr; } }
+  .progress { color: var(--muted); font-size: 13px; }
+  .tg { margin-bottom: 14px; }
+  .tg-head, .tag-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .tg-head input[type=text] { font-weight: 600; max-width: 260px; }
+  .tag-row { margin: 6px 0 0 22px; }
+  .tag-row input[type=text] { max-width: 240px; }
+  .tag-row .facts { margin: 0; }
+  select { background: #0d1426; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; font: inherit; }
+  .icon { background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; cursor: pointer; font: inherit; }
+  .icon:disabled { opacity: .3; cursor: default; }
+  .add { margin: 8px 0 0 22px; }
+  .add input[type=text] { max-width: 240px; }
   #toast { position: fixed; right: 20px; bottom: 20px; background: var(--panel); border: 1px solid var(--line);
            border-radius: 8px; padding: 10px 14px; max-width: 420px; display: none; }
   #toast.bad { border-color: var(--bad); color: var(--bad); }
@@ -61,10 +76,14 @@
   <a href="https://wallpapers.example/" target="_blank" rel="noopener">Каталог</a>
 </header>
 <main>
+  <h2>Загрузить в каталог</h2>
+  <div class="panel upload" id="upload"></div>
   <h2>На проверке</h2>
   <div class="list" id="queue"></div>
-  <h2>Опубликованные заставки пользователей</h2>
+  <h2>Каталог</h2>
   <div class="list" id="items"></div>
+  <h2>Теги</h2>
+  <div class="panel" id="tags"></div>
 </main>
 <div id="toast"></div>
 <script>
@@ -139,14 +158,16 @@
     else left.append(el('div', 'preview'));
     const facts = [u.type === 'video' ? 'видео' : 'картинка', `${u.width}×${u.height}`];
     if (u.duration) facts.push(`${u.duration} с`);
-    facts.push(mb(u.size), `файл «${u.name || '—'}»`, `загружено ${when(u.created)}`, `адрес ${u.ip || '—'}`, `client ${u.client}`, u.id);
+    facts.push(mb(u.size), `файл «${u.name || '—'}»`, `загружено ${when(u.created)}`);
+    if (u.client) facts.push(`адрес ${u.ip || '—'}`, `client ${u.client}`); else facts.push('загружено с модерации');
+    facts.push(u.id);
     left.append(el('div', 'facts', facts.join(' · ')));
     const right = el('div');
-    right.append(el('span', 'status ' + u.status, {pending: 'ждёт проверки', processing: 'перекодируется', failed: 'ошибка'}[u.status] || u.status));
+    right.append(el('span', 'status ' + u.status, {pending: 'ждёт проверки', processing: 'обрабатывается', failed: 'ошибка'}[u.status] || u.status));
     if (u.status === 'processing') {
-      right.append(el('div', 'facts', `«${u.title}» — одобрена, после перекодирования появится в каталоге`));
+      right.append(el('div', 'facts', `«${u.title}» — одобрена, после обработки появится в каталоге`));
     } else if (u.status === 'failed') {
-      right.append(el('div', 'facts', `«${u.title}»`), el('div', 'error', u.error || 'ошибка перекодирования'));
+      right.append(el('div', 'facts', `«${u.title}»`), el('div', 'error', u.error || 'ошибка обработки'));
       const row = el('div', 'row');
       const drop = el('button', 'btn ghost', 'Убрать из списка');
       drop.onclick = () => act(drop, () => api('POST', `api/admin/uploads/${u.id}/reject`, {reason: 'Не удалось обработать файл'}), 'Убрано');
@@ -158,7 +179,7 @@
       const get = fields(form, u.title, u.description, u.tags);
       const row = el('div', 'row');
       const ok = el('button', 'btn', 'Одобрить');
-      ok.onclick = () => act(ok, () => api('POST', `api/admin/uploads/${u.id}/approve`, get()), 'Одобрено, идёт перекодирование');
+      ok.onclick = () => act(ok, () => api('POST', `api/admin/uploads/${u.id}/approve`, get()), 'Одобрено, идёт обработка');
       const reason = el('input'); reason.type = 'text'; reason.maxLength = 200; reason.placeholder = 'Причина отказа (увидит автор)';
       const no = el('button', 'btn danger', 'Отклонить');
       no.onclick = () => act(no, () => api('POST', `api/admin/uploads/${u.id}/reject`, {reason: reason.value}), 'Отклонено, файл удалён');
@@ -186,6 +207,7 @@
     const left = el('div');
     left.append(preview(it.file, it.type, false));
     const facts = [it.id, it.type === 'video' ? `видео ${it.duration} с` : 'картинка', mb(it.size), `скачали ${it.downloads}`, `в каталоге с ${when(it.added)}`];
+    if (!it.upload) facts.push('без загрузки');
     left.append(el('div', 'facts', facts.join(' · ')));
     const right = el('div');
     const form = el('div');
@@ -215,15 +237,124 @@
     meta = items;
     queued = q.uploads;
     const pending = q.uploads.filter(u => u.status === 'pending').length;
-    $('sub').textContent = `на проверке ${pending}, опубликовано от пользователей ${items.items.length}`;
+    $('sub').textContent = `на проверке ${pending}, в каталоге ${items.items.length}`;
+    renderUpload();
+    renderTags();
     const queue = $('queue'); queue.replaceChildren();
     if (!q.uploads.length) queue.append(el('div', 'empty', 'Очередь пуста.'));
     q.uploads.slice().reverse().forEach(u => queue.append(uploadCard(u)));
     const list = $('items'); list.replaceChildren();
-    if (!items.items.length) list.append(el('div', 'empty', 'Пока ничего.'));
+    if (!items.items.length) list.append(el('div', 'empty', 'Каталог пуст.'));
     items.items.forEach(it => list.append(itemCard(it)));
     clearTimeout(timer);
     if (q.uploads.some(u => u.status === 'processing')) timer = setTimeout(load, 4000);
+  }
+
+  // ---------- upload straight into the catalog ----------
+  // the form is rebuilt only when the tag dictionary changes (or after an upload), keeping what is typed in
+  let form = null;
+  function renderUpload() {
+    const key = JSON.stringify([meta.tagGroups, meta.tags.map(t => [t.id, t.title, t.group])]);
+    if (form && (form.busy || form.key === key)) return;
+    const box = $('upload');
+    const keep = form ? form.get() : {title: '', description: '', tags: []};
+    const file = form ? form.file : null;
+    box.replaceChildren();
+    const left = el('div'), right = el('div');
+    const input = el('input'); input.type = 'file'; input.accept = 'video/mp4,video/quicktime,image/jpeg,image/png,image/webp';
+    const prev = el('div', 'preview');
+    left.append(input, prev, el('div', 'facts', 'Видео mp4/mov до 50 МБ и 60 с, кадр до 1920×1080; картинка jpeg/png/webp до 15 МБ. H.264 1920×720 и PNG/JPEG 1920×720 попадают в каталог без перекодирования.'));
+    const fieldsBox = el('div');
+    const get = fields(fieldsBox, keep.title, keep.description, keep.tags);
+    const row = el('div', 'row');
+    const go = el('button', 'btn', 'Загрузить');
+    const progress = el('span', 'progress');
+    row.append(go, progress);
+    right.append(fieldsBox, row);
+    box.append(left, right);
+    form = {get, file, key, busy: false};
+    const show = (f) => {
+      prev.replaceChildren();
+      if (!f) return;
+      const url = URL.createObjectURL(f);
+      prev.append(preview(url, f.type.startsWith('video/') ? 'video' : 'image', false).firstChild);
+    };
+    show(file);
+    input.onchange = () => { form.file = input.files[0] || null; show(form.file); };
+    go.onclick = () => {
+      if (!form.file) { toast('Выберите файл', 'bad'); return; }
+      const v = get();
+      const q = new URLSearchParams({title: v.title, description: v.description, tags: v.tags.join(','), name: form.file.name});
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', 'api/admin/uploads?' + q);
+      xhr.setRequestHeader('Content-Type', form.file.type || 'application/octet-stream');
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) progress.textContent = `отправлено ${Math.round(e.loaded * 100 / e.total)}%`; };
+      const done = (text, kind) => { form.busy = false; go.disabled = false; progress.textContent = ''; toast(text, kind); };
+      xhr.onload = () => {
+        let j = null; try { j = JSON.parse(xhr.responseText); } catch (e) { /* not JSON: nginx */ }
+        if (xhr.status === 202) { form = null; done('Загружено, идёт обработка', 'ok'); load(); }
+        else done((j && j.message) || `HTTP ${xhr.status}`, 'bad');
+      };
+      xhr.onerror = () => done('Не удалось отправить файл', 'bad');
+      form.busy = true; go.disabled = true;
+      xhr.send(form.file);
+    };
+  }
+
+  // ---------- tag dictionary ----------
+  function renderTags() {
+    const box = $('tags'); box.replaceChildren();
+    const groups = meta.tagGroups;
+    groups.forEach((g, gi) => {
+      const tags = meta.tags.filter(t => t.group === g.id);
+      const wrap = el('div', 'tg');
+      const head = el('div', 'tg-head');
+      const name = el('input'); name.type = 'text'; name.maxLength = 40; name.value = g.title;
+      name.onchange = () => act(name, () => api('PATCH', `api/admin/tag-groups/${g.id}`, {title: name.value}), 'Группа переименована');
+      const up = el('button', 'icon', '↑'); up.disabled = gi === 0; up.title = 'Выше';
+      up.onclick = () => act(up, () => api('PATCH', `api/admin/tag-groups/${g.id}`, {position: gi - 1}), 'Порядок групп изменён');
+      const down = el('button', 'icon', '↓'); down.disabled = gi === groups.length - 1; down.title = 'Ниже';
+      down.onclick = () => act(down, () => api('PATCH', `api/admin/tag-groups/${g.id}`, {position: gi + 1}), 'Порядок групп изменён');
+      const del = el('button', 'btn danger', 'Удалить группу'); del.disabled = tags.length > 0;
+      del.title = tags.length ? 'Сначала удалите или перенесите теги группы' : '';
+      del.onclick = () => { if (confirm(`Удалить группу «${g.title}»?`)) act(del, () => api('DELETE', `api/admin/tag-groups/${g.id}`), 'Группа удалена'); };
+      head.append(up, down, name, el('span', 'facts', g.id), del);
+      wrap.append(head);
+      tags.forEach((t, ti) => {
+        const r = el('div', 'tag-row');
+        const tn = el('input'); tn.type = 'text'; tn.maxLength = 40; tn.value = t.title;
+        tn.onchange = () => act(tn, () => api('PATCH', `api/admin/tags/${t.id}`, {title: tn.value}), 'Тег переименован');
+        const tu = el('button', 'icon', '↑'); tu.disabled = ti === 0; tu.title = 'Выше';
+        tu.onclick = () => act(tu, () => api('PATCH', `api/admin/tags/${t.id}`, {position: ti - 1}), 'Порядок тегов изменён');
+        const td = el('button', 'icon', '↓'); td.disabled = ti === tags.length - 1; td.title = 'Ниже';
+        td.onclick = () => act(td, () => api('PATCH', `api/admin/tags/${t.id}`, {position: ti + 1}), 'Порядок тегов изменён');
+        const sel = el('select');
+        for (const o of groups) { const op = el('option', '', o.title); op.value = o.id; op.selected = o.id === g.id; sel.append(op); }
+        sel.onchange = () => act(sel, () => api('PATCH', `api/admin/tags/${t.id}`, {group: sel.value}), 'Тег перенесён');
+        const tdel = el('button', 'btn danger', 'Удалить');
+        tdel.onclick = () => {
+          const on = t.items ? `Он снимется с ${t.items} заставок.` : 'Ни на одной заставке его нет.';
+          if (confirm(`Удалить тег «${t.title}»? ${on}`)) act(tdel, () => api('DELETE', `api/admin/tags/${t.id}`), 'Тег удалён');
+        };
+        r.append(tu, td, tn, sel, el('span', 'facts', `${t.id} · заставок ${t.items}`), tdel);
+        wrap.append(r);
+      });
+      wrap.append(adder('Новый тег', (title) => api('POST', 'api/admin/tags', {title, group: g.id}), 'Тег добавлен'));
+      box.append(wrap);
+    });
+    if (!groups.length) box.append(el('div', 'empty', 'Групп пока нет: теги живут в группах, начните с группы.'));
+    const ga = adder('Новая группа', (title) => api('POST', 'api/admin/tag-groups', {title}), 'Группа добавлена');
+    ga.style.marginLeft = '0';
+    box.append(ga);
+  }
+
+  function adder(placeholder, call, okText) {
+    const r = el('div', 'row add');
+    const i = el('input'); i.type = 'text'; i.maxLength = 40; i.placeholder = placeholder;
+    const b = el('button', 'btn ghost', 'Добавить');
+    b.onclick = () => { if (i.value.trim()) act(b, () => call(i.value), okText); };
+    r.append(i, b);
+    return r;
   }
 
   $('refresh').onclick = load;

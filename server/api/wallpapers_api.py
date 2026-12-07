@@ -6,14 +6,14 @@ Two HTTP listeners in one process, both behind nginx in LXC 131:
   admin   127.0.0.1:8091  /api/admin/... (nginx :8080 with Basic Auth); changing requests need an allowed Origin
 
 State lives in --data (default /var/lib/wallpapers):
-  db.sqlite              uploads, user items, downloads
+  db.sqlite              uploads, catalog items, downloads
   incoming/up-<id>.<ext> uploaded sources waiting for moderation (outside the web root)
-  work/                  transcoding scratch
+  work/                  processing scratch
   public/catalog.json    catalog served as /catalog.json (rebuilt atomically)
-  public/users/files/, public/users/posters/   approved user wallpapers served as /users/...
+  public/files/, public/posters/   wallpapers of the catalog served as /files/... and /posters/...
 
-Official wallpapers come from --official (official.json written by tools/publish.py). SIGHUP rebuilds
-catalog.json at once (systemctl reload wallpapers-api).
+Tag groups and tags live in the database too and are edited on the moderation page. SIGHUP rebuilds catalog.json
+at once (systemctl reload wallpapers-api).
 
 Python stdlib + sqlite3 + ffmpeg/ffprobe. Contract: docs/API.md, docs/CATALOG.md.
 """
@@ -40,6 +40,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+import zlib
 
 log = logging.getLogger("wallpapers-api")
 
@@ -51,7 +52,6 @@ POSTER = (960, 360)
 ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 CLIENT_RE = re.compile(r"^[0-9a-f-]{36}$")
 UPLOAD_ID_RE = re.compile(r"^up-[0-9a-f]{16}$")
-ITEM_ID_RE = re.compile(r"^u-[0-9a-f]{8}$")
 LENGTH_RE = re.compile(r"[0-9]{1,15}")
 CTRL_RE = re.compile(r"[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 
@@ -71,7 +71,6 @@ QUEUED = ("pending", "processing")
 @dataclasses.dataclass
 class Config:
     data: pathlib.Path = pathlib.Path("/var/lib/wallpapers")
-    official: pathlib.Path = pathlib.Path("/var/www/wallpapers/official/official.json")
     public_addr: tuple = ("127.0.0.1", 8090)
     admin_addr: tuple = ("127.0.0.1", 8091)
     admin_origins: tuple = ()
@@ -133,6 +132,17 @@ def clean_text(value, maxlen, field, required):
 def clean_name(value):
     base = re.split(r"[/\\]", value or "")[-1]
     return " ".join(CTRL_RE.sub(" ", base).split())[:120]
+
+
+TRANSLIT = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+                    ["a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s",
+                     "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu", "ya"]))
+
+
+def slug(title):
+    """Latin id from a title: "Новый год" -> "novyy-god"; "" when nothing latin is left."""
+    text = "".join(TRANSLIT.get(c, c) for c in title.lower())
+    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")[:40].strip("-")
 
 
 def check_client(value):
@@ -267,6 +277,128 @@ def image_sizes(path, demuxer):
     return sizes
 
 
+# ---------- pictures kept as they are ----------
+# A PNG or JPEG of exactly 1920x720 goes to the catalog with its coded pixels untouched: only the chunks and
+# segments that carry metadata (text, EXIF, XMP, time, thumbnails) are dropped. Anything else is recoded.
+
+PNG_KEEP = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"sRGB", b"gAMA", b"cHRM", b"iCCP", b"cICP"}
+JPEG_KEEP_APP = {0xE0: b"JFIF\0", 0xE2: b"ICC_PROFILE\0", 0xEE: b"Adobe"}
+
+
+def clean_png(data):
+    """The PNG with only the chunks of PNG_KEEP, or None when it is not an opaque 1920x720 picture with 8-bit
+    grey or RGB samples or a palette, with intact chunks."""
+    if data[:8] != PNG_SIG:
+        return None
+    out, pos, n = [PNG_SIG], 8, len(data)
+    while pos + 12 <= n:
+        length, kind = struct.unpack_from(">I4s", data, pos)
+        end = pos + 12 + length
+        if end > n or struct.unpack_from(">I", data, end - 4)[0] != zlib.crc32(data[pos + 4:end - 4]):
+            return None
+        if pos == 8:
+            if kind != b"IHDR" or length != 13:
+                return None
+            w, h, depth, colour = struct.unpack_from(">IIBB", data, pos + 8)
+            if (w, h) != (WIDTH, HEIGHT) or not (depth == 8 and colour in (0, 2) or colour == 3 and depth <= 8):
+                return None
+        if kind == b"tRNS":
+            return None  # transparency: recoded into an opaque picture
+        if kind in PNG_KEEP:
+            out.append(data[pos:end])
+        elif not kind[0] & 0x20:  # an unknown critical chunk
+            return None
+        if kind == b"IEND":
+            return b"".join(out)
+        pos = end
+    return None
+
+
+def exif_orientation(payload):
+    """The Orientation tag of an APP1 Exif payload; None when there is none or the EXIF is unreadable."""
+    if not payload.startswith(b"Exif\0\0"):
+        return None
+    tiff = payload[6:]
+    order = {b"II": "<", b"MM": ">"}.get(tiff[:2])
+    if not order:
+        return None
+    try:
+        ifd = struct.unpack_from(order + "I", tiff, 4)[0]
+        for i in range(struct.unpack_from(order + "H", tiff, ifd)[0]):
+            tag, _, _, value = struct.unpack_from(order + "HHI4s", tiff, ifd + 2 + 12 * i)
+            if tag == 0x0112:
+                return struct.unpack_from(order + "H", value)[0]
+    except struct.error:
+        return None
+    return None
+
+
+def clean_jpeg(data):
+    """The JPEG without COM and APPn segments other than JPEG_KEEP_APP, up to its first EOI; None when it is not
+    one 8-bit Huffman-coded 1920x720 picture of one or three components without EXIF rotation."""
+    if data[:2] != b"\xff\xd8":
+        return None
+    out, pos, n, frames = [b"\xff\xd8"], 2, len(data), 0
+    while pos + 2 <= n:
+        if data[pos] != 0xFF:
+            return None
+        marker = data[pos + 1]
+        if marker == 0xFF:  # fill byte
+            pos += 1
+            continue
+        if marker == 0xD9:
+            out.append(b"\xff\xd9")
+            return b"".join(out) if frames == 1 else None
+        if marker in (0x00, 0x01, 0xD8) or 0xD0 <= marker <= 0xD7 or pos + 4 > n:
+            return None
+        length = struct.unpack_from(">H", data, pos + 2)[0]
+        end = pos + 2 + length
+        if length < 2 or end > n:
+            return None
+        payload = data[pos + 4:end]
+        if 0xE0 <= marker <= 0xEF:
+            if marker == 0xE1 and exif_orientation(payload) not in (None, 1):
+                return None
+            keep = JPEG_KEEP_APP.get(marker)
+            if keep and payload.startswith(keep):
+                out.append(data[pos:end])
+        elif marker in JPEG_SOF:
+            if marker not in (0xC0, 0xC1, 0xC2) or length < 8:
+                return None
+            depth, h, w, components = struct.unpack_from(">BHHB", data, pos + 4)
+            if depth != 8 or (w, h) != (WIDTH, HEIGHT) or components not in (1, 3):
+                return None
+            frames += 1
+            out.append(data[pos:end])
+        elif marker != 0xFE:
+            out.append(data[pos:end])
+        pos = end
+        if marker == 0xDA:  # entropy-coded data up to the next marker other than stuffing and RSTn
+            scan = pos
+            while True:
+                pos = data.find(b"\xff", pos)
+                if pos < 0 or pos + 1 >= n:
+                    return None
+                nxt = data[pos + 1]
+                if nxt == 0x00 or 0xD0 <= nxt <= 0xD7:
+                    pos += 2
+                elif nxt == 0xFF:
+                    pos += 1
+                else:
+                    break
+            out.append(data[scan:pos])
+    return None
+
+
+CLEAN_IMAGE = {"png_pipe": clean_png, "jpeg_pipe": clean_jpeg}
+
+
+def video_fits(info):
+    """An H.264 video the head unit plays as it is: its frames go to the catalog unchanged, in a new container."""
+    return (info["codec"] == "h264" and info["pix_fmt"] == "yuv420p" and (info["width"], info["height"]) == (WIDTH, HEIGHT)
+            and info["sar"] in (None, "0:1", "1:1") and not info["rotation"] and 0 < info["fps"] <= 30.01)
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -319,9 +451,10 @@ CREATE TABLE IF NOT EXISTS uploads (
 CREATE INDEX IF NOT EXISTS uploads_client ON uploads (client, created);
 CREATE INDEX IF NOT EXISTS uploads_status ON uploads (status);
 CREATE INDEX IF NOT EXISTS uploads_sha256 ON uploads (sha256);
+CREATE INDEX IF NOT EXISTS uploads_ip ON uploads (ip, status);
 CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY,
-    upload TEXT NOT NULL,
+    upload TEXT,
     type TEXT NOT NULL,
     title TEXT NOT NULL,
     description TEXT NOT NULL,
@@ -333,6 +466,17 @@ CREATE TABLE IF NOT EXISTS items (
     size INTEGER NOT NULL,
     sha256 TEXT NOT NULL,
     added TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tag_groups (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    pos INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tags (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    grp TEXT NOT NULL,
+    pos INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS downloads (
     id TEXT NOT NULL,
@@ -354,9 +498,6 @@ class Store:
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA synchronous=NORMAL")
             self.db.executescript(SCHEMA)
-            if "ip" not in {r["name"] for r in self.db.execute("PRAGMA table_info(uploads)")}:
-                self.db.execute("ALTER TABLE uploads ADD COLUMN ip TEXT NOT NULL DEFAULT ''")
-            self.db.execute("CREATE INDEX IF NOT EXISTS uploads_ip ON uploads (ip, status)")
 
     def all(self, sql, args=()):
         with self.lock:
@@ -447,20 +588,32 @@ class Media:
         cmd = [self.cfg.ffprobe, "-v", "error", *(["-max_pixels", str(max_pixels)] if max_pixels else []),
                "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", demuxer,
                "-f", demuxer, "-select_streams", "V:0",
-               "-show_entries", "stream=codec_name,width,height:format=duration", "-of", "json", f"file:{path}"]
+               "-show_entries", "stream=codec_name,width,height,pix_fmt,sample_aspect_ratio,avg_frame_rate"
+               ":stream_side_data=rotation:format=duration", "-of", "json", f"file:{path}"]
         r = self._run("ffprobe", cmd, self.cfg.probe_memory, self.cfg.probe_timeout)
         if r.returncode:
             raise MediaError(r.stderr.strip()[-300:] or f"ffprobe exit {r.returncode}")
         try:
             j = json.loads(r.stdout)
             s = j["streams"][0]
+            num, _, den = (s.get("avg_frame_rate") or "0/0").partition("/")
             info = {"codec": s.get("codec_name", ""), "width": int(s.get("width") or 0),
-                    "height": int(s.get("height") or 0)}
+                    "height": int(s.get("height") or 0), "pix_fmt": s.get("pix_fmt", ""),
+                    "sar": s.get("sample_aspect_ratio"), "fps": int(num) / int(den) if int(den or 0) else 0.0,
+                    "rotation": any(d.get("rotation") for d in s.get("side_data_list", []))}
             dur = j.get("format", {}).get("duration")
             info["duration"] = round(float(dur), 2) if dur not in (None, "N/A") else None
-        except (ValueError, KeyError, IndexError, TypeError) as e:
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
             raise MediaError("no video stream") from e
         return info
+
+    def decode(self, path, demuxer, kind):
+        """Decodes every frame; MediaError on any decoder complaint."""
+        cmd = ["nice", "-n", "15", self.cfg.ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-threads", "1",
+               *self._input(path, demuxer, kind), "-map", "0:V:0", "-f", "null", "-"]
+        r = self._run("ffmpeg", cmd, self.cfg.ffmpeg_memory, self.cfg.ffmpeg_timeout)
+        if r.returncode or r.stderr.strip():
+            raise MediaError("decode: " + (r.stderr.strip()[-500:] or f"ffmpeg exit {r.returncode}"))
 
     def _ffmpeg(self, args):
         cmd = ["nice", "-n", "15", self.cfg.ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
@@ -483,6 +636,12 @@ class Media:
                       "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-profile:v", "high",
                       # a short lookahead keeps x264 near 100 MB at 1920x720 (30 frames take ~200 MB)
                       "-rc-lookahead", "10", "-threads", "1", "-movflags", "+faststart", "-fflags", "+bitexact",
+                      "-f", "mp4", f"file:{dst}"])
+
+    def remux(self, src, demuxer, dst):
+        """The first video stream as it is, in a new mp4 without sound, subtitles, data and metadata."""
+        self._ffmpeg([*self._input(src, demuxer, "video"), "-map", "0:V:0", "-c:v", "copy", "-an", "-sn", "-dn",
+                      "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", "-fflags", "+bitexact",
                       "-f", "mp4", f"file:{dst}"])
 
     def image(self, src, demuxer, dst):
@@ -508,10 +667,10 @@ class App:
         self.incoming = self.data / "incoming"
         self.work = self.data / "work"
         self.public = self.data / "public"
-        self.files = self.public / "users" / "files"
-        self.posters = self.public / "users" / "posters"
+        self.files = self.public / "files"
+        self.posters = self.public / "posters"
         for d, mode in ((self.data, 0o711), (self.incoming, 0o711), (self.work, 0o700), (self.public, 0o755),
-                        (self.public / "users", 0o755), (self.files, 0o755), (self.posters, 0o755)):
+                        (self.files, 0o755), (self.posters, 0o755)):
             d.mkdir(parents=True, exist_ok=True)
             os.chmod(d, mode)
         for f in self.work.iterdir():
@@ -529,7 +688,6 @@ class App:
         self.inflight_bytes = 0
         self.slots = threading.BoundedSemaphore(cfg.concurrent_uploads)
         self.build_lock = threading.Lock()
-        self.official = {"tagGroups": [], "tags": [], "items": []}
         self.jobs = queue.Queue()
         self.rebuild_cv = threading.Condition()
         self.rebuild_due = None  # "now" | "later" | None
@@ -538,54 +696,38 @@ class App:
 
     # ---------- catalog ----------
 
-    def load_official(self):
-        try:
-            j = json.loads(pathlib.Path(self.cfg.official).read_text(encoding="utf-8"))
-            if j.get("format") != 3:
-                raise ValueError(f"official.json format {j.get('format')!r}")
-            self.official = {"tagGroups": j.get("tagGroups", []), "tags": j.get("tags", []),
-                             "items": j.get("items", [])}
-        except FileNotFoundError:
-            log.warning("no %s: catalog has user wallpapers only", self.cfg.official)
-        except (ValueError, OSError) as e:
-            log.error("bad %s: %s; keeping the previous official set", self.cfg.official, e)
-
     def tag_ids(self):
-        return {t["id"] for t in self.official["tags"]}
+        return {r["id"] for r in self.store.all("SELECT id FROM tags")}
 
-    def official_ids(self):
-        return {it["id"] for it in self.official["items"]}
+    def tag_dict(self):
+        """Tag groups and tags in their order, as catalog.json has them."""
+        groups = self.store.all("SELECT id, title FROM tag_groups ORDER BY pos, id")
+        tags = self.store.all('SELECT t.id, t.title, t.grp AS "group" FROM tags t JOIN tag_groups g ON g.id = t.grp '
+                              "ORDER BY g.pos, g.id, t.pos, t.id")
+        return {"tagGroups": groups, "tags": tags}
 
     def build_catalog(self):
         with self.build_lock:
-            self.load_official()
-            tags = self.tag_ids()
+            meta = self.tag_dict()
+            known = {t["id"] for t in meta["tags"]}
             counts = {r["id"]: r["n"] for r in self.store.all("SELECT id, COUNT(*) AS n FROM downloads GROUP BY id")}
             items = []
-            for it in self.official["items"]:
-                items.append({**it, "downloads": counts.get(it["id"], 0), "source": "official"})
-            for row in self.store.all("SELECT * FROM items"):
-                item = self.user_item(row, tags)
+            for row in self.store.all("SELECT * FROM items ORDER BY added DESC, id"):
+                item = self.catalog_item(row)
+                item["tags"] = [t for t in item["tags"] if t in known]
                 item["downloads"] = counts.get(row["id"], 0)
-                item["source"] = "user"
                 items.append(item)
-            items.sort(key=lambda it: it["id"])
-            items.sort(key=lambda it: it["added"], reverse=True)
-            catalog = {"format": 3, "updated": utcnow(), "tagGroups": self.official["tagGroups"],
-                       "tags": self.official["tags"], "items": items}
+            catalog = {"format": 3, "updated": utcnow(), **meta, "items": items}
             write_atomic(self.public / "catalog.json",
                          json.dumps(catalog, ensure_ascii=False, separators=(",", ":")).encode())
             self.last_build = time.monotonic()
             return catalog
 
     @staticmethod
-    def user_item(row, known_tags=None):
-        tags = json.loads(row["tags"])
-        if known_tags is not None:
-            tags = [t for t in tags if t in known_tags]
+    def catalog_item(row):
         item = {"id": row["id"], "type": row["type"], "title": row["title"], "description": row["description"],
-                "tags": tags, "file": f"users/files/{row['id']}.{row['ext']}",
-                "poster": f"users/posters/{row['id']}.jpg", "width": row["width"], "height": row["height"]}
+                "tags": json.loads(row["tags"]), "file": f"files/{row['id']}.{row['ext']}",
+                "poster": f"posters/{row['id']}.jpg", "width": row["width"], "height": row["height"]}
         if row["type"] == "video":
             item["duration"] = row["duration"]
         item.update({"size": row["size"], "sha256": row["sha256"], "added": row["added"]})
@@ -624,8 +766,7 @@ class App:
         if not isinstance(item_id, str) or len(item_id) > 64 or not ID_RE.match(item_id):
             raise ApiError(400, "bad_request", "Плохой id")
         client = check_client(client if isinstance(client, str) else "")
-        known = item_id in self.official_ids() or self.store.one("SELECT 1 FROM items WHERE id = ?", (item_id,))
-        if not known:
+        if not self.store.one("SELECT 1 FROM items WHERE id = ?", (item_id,)):
             raise ApiError(404, "not_found", "Нет такой заставки в каталоге")
         if self.store.run("INSERT OR IGNORE INTO downloads (id, client, created) VALUES (?, ?, ?)",
                           (item_id, client, utcnow())):
@@ -634,20 +775,14 @@ class App:
     # ---------- public: uploads ----------
 
     def reserve(self, client, ip, size):
-        """Takes a queue slot for an upload that is about to be received; release() gives it back."""
+        """Takes a queue slot for an upload that is about to be received; release() gives it back. Uploads from the
+        moderation page (client "") skip the queue limits and count towards the free space only."""
         keys = (("client", client), ("ip", ip))
         with self.lock:
-            rows = self.store.all("SELECT client, ip, size FROM uploads WHERE status IN (?, ?)", QUEUED)
-            mine = sum(1 for r in rows if r["client"] == client) + self.inflight.get(keys[0], 0)
-            if mine >= self.cfg.per_client:
-                raise ApiError(429, "too_many", f"У вас уже {self.cfg.per_client} заставок на проверке")
-            from_ip = sum(1 for r in rows if r["ip"] == ip) + self.inflight.get(keys[1], 0)
-            if from_ip >= self.cfg.per_ip:
-                raise ApiError(429, "too_many", f"С вашего адреса уже {self.cfg.per_ip} заставок на проверке")
-            count = len(rows) + self.inflight_count
-            used = sum(r["size"] for r in rows) + self.inflight_bytes
-            if count >= self.cfg.queue_items or used + size > self.cfg.queue_bytes:
-                raise ApiError(429, "queue_full", "Очередь на проверку заполнена, попробуйте позже")
+            rows = self.store.all("SELECT client, ip, size FROM uploads WHERE status IN (?, ?) AND client != ''",
+                                  QUEUED)
+            if client:
+                self._check_queue(rows, keys, size)
             free = shutil.disk_usage(self.incoming).free - self.inflight_bytes
             if free - size < self.cfg.min_free:
                 raise ApiError(507, "no_space", "На сервере мало места")
@@ -655,6 +790,19 @@ class App:
                 self.inflight[k] = self.inflight.get(k, 0) + 1
             self.inflight_count += 1
             self.inflight_bytes += size
+
+    def _check_queue(self, rows, keys, size):
+        (_, client), (_, ip) = keys
+        mine = sum(1 for r in rows if r["client"] == client) + self.inflight.get(keys[0], 0)
+        if mine >= self.cfg.per_client:
+            raise ApiError(429, "too_many", f"У вас уже {self.cfg.per_client} заставок на проверке")
+        from_ip = sum(1 for r in rows if r["ip"] == ip) + self.inflight.get(keys[1], 0)
+        if from_ip >= self.cfg.per_ip:
+            raise ApiError(429, "too_many", f"С вашего адреса уже {self.cfg.per_ip} заставок на проверке")
+        count = len(rows) + self.inflight_count
+        used = sum(r["size"] for r in rows) + self.inflight_bytes
+        if count >= self.cfg.queue_items or used + size > self.cfg.queue_bytes:
+            raise ApiError(429, "queue_full", "Очередь на проверку заполнена, попробуйте позже")
 
     def release(self, client, ip, size):
         with self.lock:
@@ -704,6 +852,7 @@ class App:
         return info
 
     def upload(self, query, headers, read, ip):
+        """Public upload: waits for moderation."""
         client = check_client(query.get("client"))
         title = clean_text(query.get("title"), 60, "title", required=True)
         known = self.tag_ids()
@@ -712,7 +861,19 @@ class App:
             t = t.strip()
             if t in known and t not in tags:
                 tags.append(t)
-        name = clean_name(query.get("name"))
+        fields = {"title": title, "description": "", "tags": tags}
+        return self._accept(headers, read, client, ip, fields, clean_name(query.get("name")), "pending")
+
+    def admin_upload(self, query, headers, read):
+        """Upload from the moderation page: approved at once, goes to processing like an approved upload."""
+        tags = [t.strip() for t in (query.get("tags") or "").split(",") if t.strip()]
+        fields = self.admin_fields({"title": query.get("title") or "", "description": query.get("description") or "",
+                                    "tags": tags}, partial=False)
+        out = self._accept(headers, read, "", "", fields, clean_name(query.get("name")), "processing")
+        self.jobs.put(out["id"])
+        return out
+
+    def _accept(self, headers, read, client, ip, fields, name, status):
         if headers.get("Transfer-Encoding"):
             raise ApiError(411, "length_required", "Нужен Content-Length")
         if headers.get("Content-Length") is None:
@@ -734,13 +895,13 @@ class App:
         try:
             self.reserve(client, ip, size)
             try:
-                return self._receive(client, ip, title, tags, name, kind, demuxer, ext, size, read)
+                return self._receive(client, ip, fields, name, kind, demuxer, ext, size, read, status)
             finally:
                 self.release(client, ip, size)
         finally:
             self.slots.release()
 
-    def _receive(self, client, ip, title, tags, name, kind, demuxer, ext, size, read):
+    def _receive(self, client, ip, fields, name, kind, demuxer, ext, size, read, status):
         upload_id = f"up-{secrets.token_hex(8)}"
         part = self.incoming / f"{upload_id}.part"
         dst = self.incoming / f"{upload_id}.{ext}"
@@ -761,23 +922,24 @@ class App:
                 dup = db.execute("SELECT 1 FROM uploads WHERE sha256 = ? AND status IN ('pending', 'processing', "
                                  "'approved')", (digest,)).fetchone()
                 dup = dup or db.execute("SELECT 1 FROM items WHERE sha256 = ?", (digest,)).fetchone()
-                dup = dup or any(it.get("sha256") == digest for it in self.official["items"])
                 if dup:
                     raise ApiError(409, "duplicate", "Такой файл уже есть в каталоге или на проверке")
                 now = utcnow()
                 os.chmod(part, 0o644)
                 os.replace(part, dst)
-                db.execute("INSERT INTO uploads (id, client, ip, title, tags, name, type, demuxer, ext, size, "
-                           "sha256, width, height, duration, status, created, updated) "
-                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
-                           (upload_id, client, ip, title, json.dumps(tags), name, kind, demuxer, ext, size, digest,
-                            info["width"], info["height"], info["duration"], now, now))
+                db.execute("INSERT INTO uploads (id, client, ip, title, description, tags, name, type, demuxer, ext, "
+                           "size, sha256, width, height, duration, status, created, updated) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           (upload_id, client, ip, fields["title"], fields["description"], json.dumps(fields["tags"]),
+                            name, kind, demuxer, ext, size, digest, info["width"], info["height"], info["duration"],
+                            status, now, now))
         except BaseException:
             unlink(part)
             unlink(dst)
             raise
-        log.info("upload %s: %s %d bytes from %s at %s", upload_id, kind, size, client, ip)
-        return {"id": upload_id, "status": "pending"}
+        log.info("upload %s: %s %d bytes from %s at %s, %s", upload_id, kind, size, client or "moderation",
+                 ip or "-", status)
+        return {"id": upload_id, "status": status}
 
     def client_uploads(self, client):
         client = check_client(client)
@@ -814,13 +976,19 @@ class App:
         return {"uploads": out}
 
     def admin_items(self):
+        """The whole catalog for moderation: tag groups, tags with the number of wallpapers that carry them, items."""
         counts = {r["id"]: r["n"] for r in self.store.all("SELECT id, COUNT(*) AS n FROM downloads GROUP BY id")}
+        meta = self.tag_dict()
+        used = {}
         items = []
         for row in self.store.all("SELECT * FROM items ORDER BY added DESC, id"):
-            item = self.user_item(row)
+            item = self.catalog_item(row)
             item.update({"downloads": counts.get(row["id"], 0), "upload": row["upload"]})
+            for t in item["tags"]:
+                used[t] = used.get(t, 0) + 1
             items.append(item)
-        return {"tagGroups": self.official["tagGroups"], "tags": self.official["tags"], "items": items}
+        tags = [{**t, "items": used.get(t["id"], 0)} for t in meta["tags"]]
+        return {"tagGroups": meta["tagGroups"], "tags": tags, "items": items}
 
     def admin_fields(self, body, partial):
         known = self.tag_ids()
@@ -915,19 +1083,19 @@ class App:
             raise ApiError(400, "bad_request", "Нечего менять")
         with self.store.tx() as db:
             if not db.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone():
-                raise ApiError(404, "not_found", "Нет такой заставки пользователя")
+                raise ApiError(404, "not_found", "Нет такой заставки")
             if "tags" in fields:
                 fields["tags"] = json.dumps(fields["tags"])
             sets = ", ".join(f"{k} = ?" for k in fields)
             db.execute(f"UPDATE items SET {sets} WHERE id = ?", (*fields.values(), item_id))
         self.build_catalog()
-        return self.user_item(self.store.one("SELECT * FROM items WHERE id = ?", (item_id,)))
+        return self.catalog_item(self.store.one("SELECT * FROM items WHERE id = ?", (item_id,)))
 
     def delete_item(self, item_id):
         with self.store.tx() as db:
             row = db.execute("SELECT ext, upload FROM items WHERE id = ?", (item_id,)).fetchone()
             if not row:
-                raise ApiError(404, "not_found", "Нет такой заставки пользователя")
+                raise ApiError(404, "not_found", "Нет такой заставки")
             db.execute("DELETE FROM items WHERE id = ?", (item_id,))
             db.execute("DELETE FROM downloads WHERE id = ?", (item_id,))
             db.execute("UPDATE uploads SET status = 'rejected', reason = 'Убрана из каталога', updated = ? "
@@ -937,14 +1105,170 @@ class App:
         unlink(self.posters / f"{item_id}.jpg")
         log.info("item %s deleted", item_id)
 
+    # ---------- tags ----------
+    # Group and tag ids come from the title (transliterated) when they are made and never change: items keep tag ids.
+
+    @staticmethod
+    def _title(body, required):
+        title = body.get("title")
+        if title is None and not required:
+            return None
+        return clean_text(title if isinstance(title, str) else "", 40, "title", required=True)
+
+    @staticmethod
+    def _position(body):
+        pos = body.get("position")
+        if pos is None:
+            return None
+        if not isinstance(pos, int) or isinstance(pos, bool) or pos < 0:
+            raise ApiError(400, "bad_request", "position — целое число от 0")
+        return pos
+
+    @staticmethod
+    def _new_id(db, table, title, fallback):
+        base = slug(title) or fallback
+        item_id, n = base, 1
+        while db.execute(f"SELECT 1 FROM {table} WHERE id = ?", (item_id,)).fetchone():
+            n += 1
+            item_id = f"{base}-{n}"
+        return item_id
+
+    @staticmethod
+    def _place(db, table, group, item_id=None, position=None):
+        """Renumbers the groups, or the tags of group, in their order; item_id, when given, goes to position
+        (None: the end)."""
+        where, args = ("grp = ?", (group,)) if table == "tags" else ("1", ())
+        ids = [r["id"] for r in db.execute(f"SELECT id FROM {table} WHERE {where} ORDER BY pos, id", args)]
+        if item_id is not None:
+            if item_id in ids:
+                ids.remove(item_id)
+            ids.insert(len(ids) if position is None else min(position, len(ids)), item_id)
+        for n, x in enumerate(ids):
+            db.execute(f"UPDATE {table} SET pos = ? WHERE id = ?", (n, x))
+
+    def create_group(self, body):
+        title, position = self._title(body, True), self._position(body)
+        with self.store.tx() as db:
+            group_id = self._new_id(db, "tag_groups", title, "group")
+            db.execute("INSERT INTO tag_groups (id, title, pos) VALUES (?, ?, 0)", (group_id, title))
+            self._place(db, "tag_groups", None, group_id, position)
+        self.build_catalog()
+        log.info("tag group %s added", group_id)
+        return {"id": group_id, "title": title}
+
+    def edit_group(self, group_id, body):
+        title, position = self._title(body, False), self._position(body)
+        if title is None and position is None:
+            raise ApiError(400, "bad_request", "Нечего менять")
+        with self.store.tx() as db:
+            if not db.execute("SELECT 1 FROM tag_groups WHERE id = ?", (group_id,)).fetchone():
+                raise ApiError(404, "not_found", "Нет такой группы")
+            if title is not None:
+                db.execute("UPDATE tag_groups SET title = ? WHERE id = ?", (title, group_id))
+            if position is not None:
+                self._place(db, "tag_groups", None, group_id, position)
+            row = dict(db.execute("SELECT id, title FROM tag_groups WHERE id = ?", (group_id,)).fetchone())
+        self.build_catalog()
+        return row
+
+    def delete_group(self, group_id):
+        with self.store.tx() as db:
+            if not db.execute("SELECT 1 FROM tag_groups WHERE id = ?", (group_id,)).fetchone():
+                raise ApiError(404, "not_found", "Нет такой группы")
+            if db.execute("SELECT 1 FROM tags WHERE grp = ?", (group_id,)).fetchone():
+                raise ApiError(409, "conflict", "В группе есть теги: сначала удалите или перенесите их")
+            db.execute("DELETE FROM tag_groups WHERE id = ?", (group_id,))
+            self._place(db, "tag_groups", None)
+        self.build_catalog()
+        log.info("tag group %s deleted", group_id)
+
+    def _group(self, db, body, required):
+        group = body.get("group")
+        if group is None and not required:
+            return None
+        if not isinstance(group, str) or not db.execute("SELECT 1 FROM tag_groups WHERE id = ?", (group,)).fetchone():
+            raise ApiError(400, "bad_request", "Нет такой группы")
+        return group
+
+    def create_tag(self, body):
+        title, position = self._title(body, True), self._position(body)
+        with self.store.tx() as db:
+            group = self._group(db, body, True)
+            tag_id = self._new_id(db, "tags", title, "tag")
+            db.execute("INSERT INTO tags (id, title, grp, pos) VALUES (?, ?, ?, 0)", (tag_id, title, group))
+            self._place(db, "tags", group, tag_id, position)
+        self.build_catalog()
+        log.info("tag %s added to %s", tag_id, group)
+        return {"id": tag_id, "title": title, "group": group}
+
+    def edit_tag(self, tag_id, body):
+        title, position = self._title(body, False), self._position(body)
+        with self.store.tx() as db:
+            row = db.execute("SELECT grp FROM tags WHERE id = ?", (tag_id,)).fetchone()
+            if not row:
+                raise ApiError(404, "not_found", "Нет такого тега")
+            group = self._group(db, body, False)
+            if title is None and position is None and group is None:
+                raise ApiError(400, "bad_request", "Нечего менять")
+            if title is not None:
+                db.execute("UPDATE tags SET title = ? WHERE id = ?", (title, tag_id))
+            if group is not None and group != row["grp"]:
+                db.execute("UPDATE tags SET grp = ? WHERE id = ?", (group, tag_id))
+                self._place(db, "tags", row["grp"])
+                self._place(db, "tags", group, tag_id, position)
+            elif position is not None:
+                self._place(db, "tags", row["grp"], tag_id, position)
+            out = dict(db.execute('SELECT id, title, grp AS "group" FROM tags WHERE id = ?', (tag_id,)).fetchone())
+        self.build_catalog()
+        return out
+
+    def delete_tag(self, tag_id):
+        """Deletes the tag and takes it off every wallpaper and every upload that has it."""
+        n = 0
+        with self.store.tx() as db:
+            if not db.execute("SELECT 1 FROM tags WHERE id = ?", (tag_id,)).fetchone():
+                raise ApiError(404, "not_found", "Нет такого тега")
+            db.execute("DELETE FROM tags WHERE id = ?", (tag_id,))
+            for table in ("items", "uploads"):
+                for r in db.execute(f"SELECT id, tags FROM {table}").fetchall():
+                    tags = json.loads(r["tags"])
+                    if tag_id in tags:
+                        db.execute(f"UPDATE {table} SET tags = ? WHERE id = ?",
+                                   (json.dumps([t for t in tags if t != tag_id]), r["id"]))
+                        n += table == "items"
+        self.build_catalog()
+        log.info("tag %s deleted, taken off %d wallpapers", tag_id, n)
+        return {"id": tag_id, "items": n}
+
     # ---------- processing ----------
 
     def new_item_id(self):
-        taken = self.official_ids()
         while True:
-            item_id = f"u-{secrets.token_hex(4)}"
-            if item_id not in taken and not self.store.one("SELECT 1 FROM items WHERE id = ?", (item_id,)):
+            item_id = f"w-{secrets.token_hex(4)}"
+            if not self.store.one("SELECT 1 FROM items WHERE id = ?", (item_id,)):
                 return item_id
+
+    def _make_video(self, src, row, out):
+        """Remux of a video that fits (video_fits), checked by decoding every frame; a transcode otherwise."""
+        if video_fits(self.media.probe(src, row["demuxer"])):
+            self.media.remux(src, row["demuxer"], out)
+            self.media.decode(out, "mov", "video")
+            return "remux"
+        self.media.video(src, row["demuxer"], out)
+        return "transcode"
+
+    def _make_image(self, src, row, out, demuxer):
+        """A 1920x720 PNG or JPEG without its metadata (clean_png, clean_jpeg), checked by decoding; a transcode
+        otherwise."""
+        clean = CLEAN_IMAGE.get(row["demuxer"])
+        data = clean(src.read_bytes()) if clean else None
+        if data is not None:
+            with open(out, "xb") as f:
+                f.write(data)
+            self.media.decode(out, demuxer, "image")
+            return "kept"
+        self.media.image(src, row["demuxer"], out)
+        return "transcode"
 
     def process(self, upload_id):
         row = self.store.one("SELECT * FROM uploads WHERE id = ?", (upload_id,))
@@ -959,15 +1283,16 @@ class App:
         poster_dst = self.posters / f"{item_id}.jpg"
         try:
             if row["type"] == "video":
-                self.media.video(src, row["demuxer"], out)
+                how = self._make_video(src, row, out)
                 info = self.media.probe(out, "mov")
                 at = min(1.0, (info["duration"] or 0) / 2)
                 self.media.poster(out, "mov", poster, at)
             else:
-                self.media.image(src, row["demuxer"], out)
-                info = self.media.probe(out, "png_pipe" if out_ext == "png" else "jpeg_pipe")
+                demuxer = "png_pipe" if out_ext == "png" else "jpeg_pipe"
+                how = self._make_image(src, row, out, demuxer)
+                info = self.media.probe(out, demuxer)
                 info["duration"] = None
-                self.media.poster(out, "png_pipe" if out_ext == "png" else "jpeg_pipe", poster)
+                self.media.poster(out, demuxer, poster)
             if (info["width"], info["height"]) != (WIDTH, HEIGHT):
                 raise MediaError(f"result is {info['width']}x{info['height']}")
             size, digest = out.stat().st_size, sha256_file(out)
@@ -983,7 +1308,7 @@ class App:
                             out_ext, info["width"], info["height"], info["duration"], size, digest, now))
                 db.execute("UPDATE uploads SET status = 'approved', item = ?, error = '', updated = ? WHERE id = ?",
                            (item_id, now, upload_id))
-            log.info("upload %s -> item %s (%d bytes)", upload_id, item_id, size)
+            log.info("upload %s -> item %s (%s, %d bytes)", upload_id, item_id, how, size)
         except Exception as e:
             log.error("upload %s failed: %s", upload_id, e)
             unlink(self.files / out.name)
@@ -1033,6 +1358,7 @@ class App:
 
 # ---------- HTTP ----------
 
+ID = r"[a-z0-9]{1,40}(?:-[a-z0-9]{1,40}){0,10}"
 PUBLIC_ROUTES = [
     ("POST", re.compile(r"^/api/downloads$"), "downloads"),
     ("POST", re.compile(r"^/api/uploads$"), "upload"),
@@ -1044,8 +1370,15 @@ ADMIN_ROUTES = [
     ("POST", re.compile(r"^/api/admin/uploads/(up-[0-9a-f]{16})/approve$"), "approve"),
     ("POST", re.compile(r"^/api/admin/uploads/(up-[0-9a-f]{16})/reject$"), "reject"),
     ("POST", re.compile(r"^/api/admin/uploads/reject-ip$"), "reject_ip"),
-    ("PATCH", re.compile(r"^/api/admin/items/(u-[0-9a-f]{8})$"), "edit_item"),
-    ("DELETE", re.compile(r"^/api/admin/items/(u-[0-9a-f]{8})$"), "delete_item"),
+    ("POST", re.compile(r"^/api/admin/uploads$"), "admin_upload"),
+    ("PATCH", re.compile(rf"^/api/admin/items/({ID})$"), "edit_item"),
+    ("DELETE", re.compile(rf"^/api/admin/items/({ID})$"), "delete_item"),
+    ("POST", re.compile(r"^/api/admin/tag-groups$"), "create_group"),
+    ("PATCH", re.compile(rf"^/api/admin/tag-groups/({ID})$"), "edit_group"),
+    ("DELETE", re.compile(rf"^/api/admin/tag-groups/({ID})$"), "delete_group"),
+    ("POST", re.compile(r"^/api/admin/tags$"), "create_tag"),
+    ("PATCH", re.compile(rf"^/api/admin/tags/({ID})$"), "edit_tag"),
+    ("DELETE", re.compile(rf"^/api/admin/tags/({ID})$"), "delete_tag"),
 ]
 STATUSES = {"pending", "processing", "approved", "rejected", "failed"}
 
@@ -1227,6 +1560,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.app.delete_item(item_id)
         self.send_json(204)
 
+    def h_admin_upload(self):
+        self.send_json(202, self.app.admin_upload(self.query, self.headers, self.read_body))
+
+    def h_create_group(self):
+        self.send_json(201, self.app.create_group(self.read_json()))
+
+    def h_edit_group(self, group_id):
+        self.send_json(200, self.app.edit_group(group_id, self.read_json()))
+
+    def h_delete_group(self, group_id):
+        self.app.delete_group(group_id)
+        self.send_json(204)
+
+    def h_create_tag(self):
+        self.send_json(201, self.app.create_tag(self.read_json()))
+
+    def h_edit_tag(self, tag_id):
+        self.send_json(200, self.app.edit_tag(tag_id, self.read_json()))
+
+    def h_delete_tag(self, tag_id):
+        self.send_json(200, self.app.delete_tag(tag_id))
+
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
@@ -1252,14 +1607,13 @@ def parse_addr(value):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--data", default="/var/lib/wallpapers")
-    p.add_argument("--official", default="/var/www/wallpapers/official/official.json")
     p.add_argument("--public", default="127.0.0.1:8090", help="public listener host:port")
     p.add_argument("--admin", default="127.0.0.1:8091", help="moderation listener host:port")
     p.add_argument("--admin-origin", action="append", default=[],
                    help="Origin of the moderation page, e.g. http://192.168.3.33:8080 (repeatable)")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(threadName)s %(message)s")
-    cfg = Config(data=pathlib.Path(args.data), official=pathlib.Path(args.official),
+    cfg = Config(data=pathlib.Path(args.data),
                  public_addr=parse_addr(args.public), admin_addr=parse_addr(args.admin),
                  admin_origins=tuple(args.admin_origin))
     if not cfg.admin_origins:
