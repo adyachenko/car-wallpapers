@@ -12,12 +12,12 @@ import sys
 import tempfile
 import threading
 import time
-import zlib
 import unittest
 import uuid
+import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import wallpapers_api as api  # noqa: E402
+import wallpapers_api as api
 
 ORIGIN = "http://admin.test:8080"
 
@@ -345,7 +345,7 @@ class ApiTest(unittest.TestCase):
     def test_per_address_limit(self):
         self.app.cfg.per_ip = 2
         self.app.cfg.queue_items = 50
-        up = lambda i, ip: self.upload(f"p{i}.png", "image/png", client=str(uuid.uuid4()), ip=ip)  # noqa: E731
+        up = lambda i, ip: self.upload(f"p{i}.png", "image/png", client=str(uuid.uuid4()), ip=ip)
         self.assertEqual(up(0, "203.0.113.7")[0], 201)
         self.assertEqual(up(1, "203.0.113.7")[0], 201)
         st, j = up(2, "203.0.113.7")  # a fresh client from the same address does not help
@@ -389,7 +389,7 @@ class ApiTest(unittest.TestCase):
             return b"RIFF" + struct.pack("<I", len(body)) + body
 
         vp8x = b"\x10\0\0\0" + (99).to_bytes(3, "little") + (99).to_bytes(3, "little")
-        vp8l = lambda w, h: b"\x2f" + struct.pack("<I", (w - 1) | (h - 1) << 14) + b"\0" * 20  # noqa: E731
+        vp8l = lambda w, h: b"\x2f" + struct.pack("<I", (w - 1) | (h - 1) << 14) + b"\0" * 20
         sof = b"\xff\xc2\x00\x11\x08" + struct.pack(">HH", 20000, 20000) + b"\x03" + b"\x01\x22\x00" * 3
         jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00" + sof + b"\0" * 500
         self.app.cfg.ffprobe = "false"  # never reached: the header alone decides
@@ -619,9 +619,8 @@ class ApiTest(unittest.TestCase):
             for fail, expected in (("BEGIN IMMEDIATE", ["BEGIN IMMEDIATE"]),
                                    ("COMMIT", ["BEGIN IMMEDIATE", "SELECT 1", "COMMIT", "ROLLBACK"])):
                 store.db = Flaky(fail)
-                with self.assertRaises(sqlite3.OperationalError):
-                    with store.tx() as db:
-                        db.execute("SELECT 1")
+                with self.assertRaises(sqlite3.OperationalError), store.tx() as db:
+                    db.execute("SELECT 1")
                 self.assertEqual(store.db.sql, expected)
                 self.assertFalse(real.in_transaction)
                 self.assertTrue(lock_is_free(), fail)
@@ -728,7 +727,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.admin("POST", "/api/admin/tags", {"title": "x", "group": "season", "position": -1})[0],
                          400)
         self.assertEqual(self.admin("POST", "/api/admin/tags", {"title": "x", "group": "season"}, origin=None)[0], 403)
-        tags = lambda: [(t["id"], t["group"]) for t in self.catalog()["tags"]]  # noqa: E731
+        tags = lambda: [(t["id"], t["group"]) for t in self.catalog()["tags"]]
         self.assertEqual(tags(), [("sneg", "season"), ("winter", "season"), ("night", "time"),
                                   ("zheleznaya-doroga", "mesto")])
         # renaming keeps the id; moving to another group puts the tag at the given place there
@@ -746,7 +745,7 @@ class ApiTest(unittest.TestCase):
         # a group with tags stays; deleting a tag takes it off the wallpapers and the pending uploads
         st, j = self.admin("DELETE", "/api/admin/tag-groups/time")
         self.assertEqual((st, j["error"]), (409, "conflict"))
-        _, up = self.upload("a.png", "image/png", tags="winter")
+        self.upload("a.png", "image/png", tags="winter")
         _, items = self.admin("GET", "/api/admin/items")
         self.assertEqual({t["id"]: t["items"] for t in items["tags"]},
                          {"zheleznaya-doroga": 0, "sneg": 0, "winter": 1, "night": 1})

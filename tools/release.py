@@ -49,7 +49,7 @@ def fetch(url):
 def published_code():
     try:
         return json.loads(fetch(f"{SITE}/app/latest.json")).get("versionCode", 0)
-    except Exception:
+    except (OSError, ValueError):
         return 0
 
 

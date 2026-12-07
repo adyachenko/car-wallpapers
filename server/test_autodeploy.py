@@ -11,7 +11,7 @@ import threading
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import autodeploy  # noqa: E402
+import autodeploy
 
 A, B = "a" * 40, "b" * 40
 

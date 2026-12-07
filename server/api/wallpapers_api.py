@@ -117,7 +117,7 @@ class MediaError(Exception):
 
 
 def utcnow():
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def clean_text(value, maxlen, field, required):
@@ -576,7 +576,8 @@ class Media:
         # glibc reserves 64 MB of address space per thread arena; two arenas keep the cap close to real use
         env = {**os.environ, "MALLOC_ARENA_MAX": "2"}
         try:
-            return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, env=env)
+            return subprocess.run(cmd, check=False, capture_output=True, text=True, errors="replace", timeout=timeout,
+                                  env=env)
         except subprocess.TimeoutExpired as e:
             raise MediaError(f"{what} timeout") from e
 
@@ -588,8 +589,8 @@ class Media:
         cmd = [self.cfg.ffprobe, "-v", "error", *(["-max_pixels", str(max_pixels)] if max_pixels else []),
                "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", demuxer,
                "-f", demuxer, "-select_streams", "V:0",
-               "-show_entries", "stream=codec_name,width,height,pix_fmt,sample_aspect_ratio,avg_frame_rate"
-               ":stream_side_data=rotation:format=duration", "-of", "json", f"file:{path}"]
+               "-show_entries", ("stream=codec_name,width,height,pix_fmt,sample_aspect_ratio,avg_frame_rate"
+                                  ":stream_side_data=rotation:format=duration"), "-of", "json", f"file:{path}"]
         r = self._run("ffprobe", cmd, self.cfg.probe_memory, self.cfg.probe_timeout)
         if r.returncode:
             raise MediaError(r.stderr.strip()[-300:] or f"ffprobe exit {r.returncode}")
@@ -1309,7 +1310,7 @@ class App:
                 db.execute("UPDATE uploads SET status = 'approved', item = ?, error = '', updated = ? WHERE id = ?",
                            (item_id, now, upload_id))
             log.info("upload %s -> item %s (%s, %d bytes)", upload_id, item_id, how, size)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - any failure marks the upload failed instead of killing the worker
             log.error("upload %s failed: %s", upload_id, e)
             unlink(self.files / out.name)
             unlink(poster_dst)
@@ -1432,7 +1433,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise ApiError(404, "not_found", "Нет такого адреса")
         except ApiError as e:
             self.send_json(e.status, {"error": e.error, "message": e.message})
-        except Exception:
+        except Exception:  # noqa: BLE001 - last resort: the client gets a 500, the traceback goes to the log
             log.error("%s %s crashed:\n%s", self.command, url.path, traceback.format_exc())
             self.send_json(500, {"error": "internal", "message": "Внутренняя ошибка сервера"})
         finally:

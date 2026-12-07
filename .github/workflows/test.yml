@@ -33,7 +33,7 @@ jobs:
 
       - name: ruff
         run: |
-          pip install --quiet ruff
+          pip install --quiet ruff==0.17.6
           ruff check server tools
 
       # wallpapers-api runs ffprobe/ffmpeg under prlimit (util-linux, already on the runner)

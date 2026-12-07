@@ -155,7 +155,8 @@ def run(git_url, api_url, tarball_url, state):
     try:
         tree = fetch_tree(tarball_url.format(sha=sha), tmp)
         log(f"main is {sha}: tests passed, installing")
-        r = subprocess.run(["bash", str(tree / "server/install.sh"), str(tree)], timeout=INSTALL_TIMEOUT)
+        r = subprocess.run(["bash", str(tree / "server/install.sh"), str(tree)], check=False,
+                           timeout=INSTALL_TIMEOUT)
         if r.returncode:
             log(f"install.sh of {sha} exited {r.returncode}: rejected")
             state.reject(sha)
