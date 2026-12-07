@@ -28,7 +28,8 @@ import java.util.concurrent.Executors;
  * Downloads one file at a time: into a temporary file (in the folder of its type itself when the app may write there,
  * else in the app's cache), checked by size and sha256 of the catalog, then renamed to {@code <folder>/<id>.<ext>} or
  * copied there as root, shown to the media scanner and reported to the service ({@code POST /api/downloads}). Also
- * keeps what is in the folders ({@link Local.State} per id). The state lives on the main thread; the screen listens.
+ * keeps what is in the folders ({@link Local.State} per id) and which file is the background of Scoro UI, and sets
+ * it ({@link Scoro}). The state lives on the main thread; the screen listens.
  */
 final class Downloads {
     private static final String TAG = "Wallpapers";
@@ -74,6 +75,10 @@ final class Downloads {
     /** Folder path to what is wrong with it. */
     private static Map<String, String> folderErrors = Collections.emptyMap();
     private static boolean scanned;
+    /** The background of Scoro UI without its stamp; null when unknown or there is no Scoro UI. */
+    private static String wallpaper;
+    /** Ids being set as the background. */
+    private static final Set<String> applying = new java.util.HashSet<>();
     private static Runnable listener;
 
     private Downloads() {
@@ -119,11 +124,40 @@ final class Downloads {
         return scanned;
     }
 
+    /** The Scoro UI setting that shows the file of {@code item} in its folder; null when Scoro UI does not list it. */
+    static String wallpaperValue(Context c, Catalog.Item item) {
+        return Scoro.value(Prefs.folder(c, item.type), item.fileName(), item.type);
+    }
+
+    /** Whether the downloaded file of {@code item} is the background of Scoro UI now. */
+    static boolean isWallpaper(Context c, Catalog.Item item) {
+        String v = wallpaperValue(c, item);
+        return v != null && v.equals(wallpaper) && state(item.id) == Local.State.DOWNLOADED;
+    }
+
+    /** Whether Scoro UI answered the last time its background was read. */
+    static boolean scoro() {
+        return wallpaper != null;
+    }
+
+    static boolean applying(String id) {
+        return applying.contains(id);
+    }
+
     // ---- actions (main thread) ----
 
-    /** Lists the folders against {@code catalog}, hashing files that changed since last time. */
+    /**
+     * Lists the folders against {@code catalog}, hashing files that changed since last time, and reads the background
+     * of Scoro UI. Until it once succeeds, first moves the files from the old default folders.
+     */
     static void refresh(Context c, Catalog catalog) {
         Context app = c.getApplicationContext();
+        List<Catalog.Type> move = new ArrayList<>();
+        for (Catalog.Type type : Catalog.Type.values()) {
+            if (Prefs.oldFolderPending(app, type)) {
+                move.add(type);
+            }
+        }
         Map<String, List<Catalog.Item>> byFolder = new LinkedHashMap<>();
         for (Catalog.Item it : catalog.items) {
             String path = Prefs.folder(app, it.type);
@@ -134,7 +168,48 @@ final class Downloads {
             }
             list.add(it);
         }
-        SCAN.execute(() -> scan(app, byFolder));
+        SCAN.execute(() -> {
+            if (moveOld(app, move)) {
+                Prefs.setOldFoldersMoved(app);
+            }
+            scan(app, byFolder);
+        });
+    }
+
+    /** Rereads the background of Scoro UI, after it changed there. */
+    static void refreshWallpaper(Context c) {
+        Context app = c.getApplicationContext();
+        SCAN.execute(() -> {
+            String w = Scoro.current(app);
+            post(() -> wallpaper = w);
+        });
+    }
+
+    /** Makes the downloaded file of {@code item} the background of Scoro UI. */
+    static void setWallpaper(Context c, Catalog.Item item) {
+        Context app = c.getApplicationContext();
+        String value = wallpaperValue(app, item);
+        if (value == null || applying.contains(item.id)) {
+            return;
+        }
+        errors.remove(item.id);
+        applying.add(item.id);
+        changed();
+        SCAN.execute(() -> {
+            Root.Result r = Scoro.set(value);
+            String now = r.ok() ? Scoro.current(app) : null;
+            if (!r.ok()) {
+                Log.w(TAG, "wallpaper " + item.id + ": " + r.error());
+            }
+            post(() -> {
+                applying.remove(item.id);
+                if (r.ok()) {
+                    wallpaper = now != null ? now : value;
+                } else {
+                    errors.put(item.id, "Не поставилось фоном: " + r.error());
+                }
+            });
+        });
     }
 
     /** {@code catalogUrl}: where the catalog of {@code item} came from, for {@code api/downloads}. */
@@ -178,12 +253,55 @@ final class Downloads {
                 problems.put(f.getKey(), Net.message(e));
             }
         }
+        String w = Scoro.current(c);
         MAIN.post(() -> {
             states = out;
             folderErrors = problems;
+            wallpaper = w;
             scanned = true;
             changed();
         });
+    }
+
+    /**
+     * Moves the files of the {@code types} (by extension) from the old default folders, which only the app wrote to, to
+     * the folders of their type now, with their cached sha256. A file of the same name already there stays where it
+     * is. False when a folder failed: the next refresh tries again.
+     */
+    private static boolean moveOld(Context c, List<Catalog.Type> types) {
+        boolean ok = true;
+        for (Catalog.Type type : types) {
+            Folder from = new Folder(Prefs.oldFolder(type));
+            Folder to = new Folder(Prefs.folder(c, type));
+            if (from.dir.equals(to.dir)) {
+                continue;
+            }
+            try {
+                for (String name : from.files(type)) {
+                    if (!to.take(new File(from.dir, name), name)) {
+                        continue;
+                    }
+                    String mime = type.mime(type.extension(name));
+                    synchronized (KNOWN_LOCK) {
+                        Map<String, Local.Known> known = loadKnown(c);
+                        Local.Known k = known.remove(from.path(name));
+                        if (k != null) {
+                            known.put(to.path(name), k);
+                            saveKnown(c, known);
+                        }
+                    }
+                    MediaScannerConnection.scanFile(c, new String[] {from.path(name), to.path(name)},
+                            new String[] {mime, mime}, null);
+                    Log.i(TAG, "moved " + name + " to " + to.dir);
+                }
+                // only an empty folder goes
+                from.dir.delete();
+            } catch (IOException e) {
+                Log.w(TAG, "moving " + from.dir + ": " + e);
+                ok = false;
+            }
+        }
+        return ok;
     }
 
     private static void scan(Context c, Folder folder, List<Catalog.Item> items, Map<String, Local.State> out)
@@ -247,6 +365,14 @@ final class Downloads {
             MediaScannerConnection.scanFile(c, new String[] {folder.path(item.fileName())},
                     new String[] {item.mime()}, null);
             Log.i(TAG, "downloaded " + item.id + " to " + path);
+            String value = Scoro.value(path, item.fileName(), item.type);
+            if (value != null && value.equals(Scoro.current(c))) {
+                // a new version of the background: a new stamp makes Scoro UI read the file again
+                Root.Result r = Scoro.set(value);
+                if (!r.ok()) {
+                    Log.w(TAG, "wallpaper " + item.id + " again: " + r.error());
+                }
+            }
             report(c, catalogUrl, item.id);
             post(() -> {
                 active.remove(item.id);
@@ -318,6 +444,15 @@ final class Downloads {
     private static void remove(Context c, Catalog.Item item, String path) {
         Folder folder = new Folder(path);
         try {
+            String value = Scoro.value(path, item.fileName(), item.type);
+            boolean background = value != null && value.equals(Scoro.current(c));
+            if (background) {
+                Root.Result r = Scoro.set(Scoro.DEFAULT);
+                if (!r.ok()) {
+                    throw new IOException("не удалось вернуть стандартный фон: " + r.error());
+                }
+                post(() -> wallpaper = Scoro.DEFAULT);
+            }
             folder.delete(item.fileName());
             synchronized (KNOWN_LOCK) {
                 Map<String, Local.Known> known = loadKnown(c);

@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Poster mark "live wallpaper": a play triangle on a dark translucent circle. -->
+<!-- Poster mark "live wallpaper": a white play triangle on a dark translucent circle (Ui.ON_PICTURE). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="36dp"
-    android:height="36dp"
-    android:viewportWidth="36"
-    android:viewportHeight="36">
+    android:width="34dp"
+    android:height="34dp"
+    android:viewportWidth="34"
+    android:viewportHeight="34">
     <path
-        android:fillColor="#B3000000"
-        android:pathData="M18,0a18,18 0 1,0 0.01,0z" />
+        android:fillColor="#73000000"
+        android:pathData="M17,0a17,17 0 1,0 0.01,0z" />
     <path
-        android:fillColor="#ECEEF2"
-        android:pathData="M14,10.5v15l12,-7.5z" />
+        android:fillColor="#FFFFFF"
+        android:pathData="M13.5,10.5v13l10.5,-6.5z" />
 </vector>

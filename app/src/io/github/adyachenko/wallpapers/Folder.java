@@ -2,7 +2,9 @@ package io.github.adyachenko.wallpapers;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -38,6 +40,50 @@ final class Folder {
     }
 
     /**
+     * Whether the folder surely is not there: it does not exist, and the nearest folder above it that does is one the
+     * app can read. A folder the app cannot see into may still be there.
+     */
+    private boolean missing() {
+        if (dir.exists()) {
+            return false;
+        }
+        for (File up = dir.getParentFile(); up != null; up = up.getParentFile()) {
+            if (up.exists()) {
+                return up.canRead();
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Names of the files of {@code type} in the folder (by extension, hidden ones aside). IOException when the folder
+     * is unreadable even as root.
+     */
+    List<String> files(Catalog.Type type) throws IOException {
+        List<String> names = new ArrayList<>();
+        File[] files = dir.listFiles();
+        if (files == null && !missing()) {
+            Root.Result r = Root.run("cd " + Root.quote(dir.getPath()) + " 2>/dev/null || exit 0; for f in *; do "
+                    + "[ -f \"$f\" ] && echo \"$f\"; done; exit 0", ROOT_TIMEOUT_SEC);
+            if (!r.ok()) {
+                throw new IOException("папка недоступна: " + r.error());
+            }
+            for (String name : r.out.split("\n")) {
+                if (!name.isEmpty() && !name.startsWith(".") && type.extension(name) != null) {
+                    names.add(name);
+                }
+            }
+            return names;
+        }
+        for (File f : files == null ? new File[0] : files) {
+            if (f.isFile() && !f.getName().startsWith(".") && type.extension(f.getName()) != null) {
+                names.add(f.getName());
+            }
+        }
+        return names;
+    }
+
+    /**
      * The files of {@code names} ({@link Local#names}) by id. IOException when the folder is unreadable even as root.
      */
     Map<String, Local.Entry> list(Map<String, String> names) throws IOException {
@@ -52,7 +98,7 @@ final class Folder {
             }
             return m;
         }
-        if (!dir.exists() && dir.getParentFile() != null && dir.getParentFile().canRead()) {
+        if (missing()) {
             return new LinkedHashMap<>();
         }
         Root.Result r = Root.run("cd " + Root.quote(dir.getPath()) + " 2>/dev/null || exit 0; for f in *.mp4 *.jpg "
@@ -112,5 +158,29 @@ final class Folder {
         if (!r.ok()) {
             throw new IOException("не удалось записать в папку через root: " + r.error());
         }
+    }
+
+    /**
+     * Moves {@code src} into the folder as {@code name}; false, leaving {@code src} where it is, when the folder already
+     * has a file of that name. Renames it when the app may, else moves it as root.
+     */
+    boolean take(File src, String name) throws IOException {
+        File dst = new File(dir, name);
+        if (dst.exists()) {
+            return false;
+        }
+        if ((dir.isDirectory() || dir.mkdirs()) && src.renameTo(dst)) {
+            return true;
+        }
+        String to = Root.quote(dst.getPath());
+        Root.Result r = Root.run("[ -e " + to + " ] && exit 3; mkdir -p " + Root.quote(dir.getPath()) + " && mv "
+                + Root.quote(src.getPath()) + " " + to, ROOT_TIMEOUT_SEC);
+        if (r.exit == 3) {
+            return false;
+        }
+        if (!r.ok()) {
+            throw new IOException("не удалось перенести " + name + ": " + r.error());
+        }
+        return true;
     }
 }

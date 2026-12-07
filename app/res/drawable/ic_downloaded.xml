@@ -1,18 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Poster mark "downloaded": an arrow into a tray on a green circle (Ui.GOOD). -->
+<!-- Poster mark "downloaded": a white check on a dark translucent circle (Ui.ON_PICTURE). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="40dp"
-    android:height="40dp"
-    android:viewportWidth="40"
-    android:viewportHeight="40">
+    android:width="30dp"
+    android:height="30dp"
+    android:viewportWidth="30"
+    android:viewportHeight="30">
     <path
-        android:fillColor="#5CC98A"
-        android:pathData="M20,0a20,20 0 1,0 0.01,0z" />
-    <group
-        android:translateX="8"
-        android:translateY="8">
-        <path
-            android:fillColor="#1A1A1A"
-            android:pathData="M5,20h14v-2.5H5V20zM19,9h-4V3H9v6H5l7,7L19,9z" />
-    </group>
+        android:fillColor="#73000000"
+        android:pathData="M15,0a15,15 0 1,0 0.01,0z" />
+    <path
+        android:pathData="M9.5,15.5l3.5,3.5 7.5,-8"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.6" />
 </vector>

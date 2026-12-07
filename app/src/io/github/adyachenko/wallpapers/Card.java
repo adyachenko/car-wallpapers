@@ -26,14 +26,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * The card of one wallpaper over the grid: a video plays in a loop without sound, a picture is shown whole (the
- * downloaded file when it is there, else from the server); title, size, description, tags, and the download and
- * delete buttons.
+ * The card of one wallpaper over the grid: on a frosted panel a video plays in a loop without sound, a picture is
+ * shown whole (the downloaded file when it is there, else from the server); on the solid panel beside it the title,
+ * size, description, tags, and the buttons: download, make it the background of Scoro UI, delete.
  */
 final class Card {
     private static final String TAG = "Wallpapers";
-    /** The preview is about 1250 px wide on the head unit. */
+    /** The preview is about 1200 px wide on the head unit. */
     private static final int PICTURE_WIDTH = 1250;
+    private static final int TAG_CHIP = 34;
     private static final ExecutorService PICTURES = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -47,7 +48,7 @@ final class Card {
     private final TextView title;
     private final TextView meta;
     private final TextView description;
-    private final TextView tags;
+    private final FlowLayout tags;
     private final TextView status;
     private final ProgressBar bar;
     private final TextView action;
@@ -60,22 +61,24 @@ final class Card {
         this.c = c;
         this.onClose = onClose;
         root = new FrameLayout(c);
-        root.setBackgroundColor(Ui.BG);
         root.setClickable(true);
         root.setVisibility(View.GONE);
 
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        int pad = Ui.dp(c, 24);
-        row.setPadding(pad, pad, pad, pad);
+        int gap = Ui.dp(c, 16);
+        row.setPadding(gap, gap, gap, gap);
         root.addView(row, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout left = new LinearLayout(c);
         left.setOrientation(LinearLayout.VERTICAL);
         left.setGravity(Gravity.CENTER_VERTICAL);
+        left.setBackground(Ui.panel(c));
+        left.setPadding(gap, gap, gap, gap);
         AspectFrame frame = new AspectFrame(c);
-        frame.setBackgroundColor(Color.BLACK);
+        frame.setBackground(Ui.round(c, Color.BLACK, 20));
+        frame.setClipToOutline(true);
         videoBox = new FrameLayout(c);
         frame.addView(videoBox, match());
         picture = new ImageView(c);
@@ -84,76 +87,90 @@ final class Card {
         poster = new ImageView(c);
         poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
         frame.addView(poster, match());
-        videoNote = Ui.text(c, "", 18, Ui.MUTED);
+        videoNote = Ui.medium(c, "", 14, Color.WHITE);
         videoNote.setGravity(Gravity.CENTER);
-        videoNote.setBackgroundColor(Color.argb(0x99, 0, 0, 0));
-        videoNote.setPadding(pad, Ui.dp(c, 8), pad, Ui.dp(c, 8));
+        videoNote.setMinHeight(Ui.dp(c, 30));
+        videoNote.setBackground(Ui.round(c, Ui.ON_PICTURE_STRONG, 15));
+        videoNote.setPadding(Ui.dp(c, 14), 0, Ui.dp(c, 14), 0);
         FrameLayout.LayoutParams noteLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        noteLp.bottomMargin = Ui.dp(c, 12);
+        noteLp.bottomMargin = gap;
         frame.addView(videoNote, noteLp);
         left.addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        // the preview takes whatever the narrow text column leaves: about 1250 of the 1760 of the window
+        // the preview takes whatever the text panel leaves: about 1200 of the 1760 of the window
         row.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         LinearLayout right = new LinearLayout(c);
         right.setOrientation(LinearLayout.VERTICAL);
-        right.setPadding(Ui.dp(c, 24), 0, 0, 0);
-        row.addView(right, new LinearLayout.LayoutParams(Ui.dp(c, 440), ViewGroup.LayoutParams.MATCH_PARENT));
+        right.setBackground(Ui.drawer(c));
+        int pad = Ui.dp(c, 20);
+        right.setPadding(pad, pad, pad, pad);
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(Ui.dp(c, 460),
+                ViewGroup.LayoutParams.MATCH_PARENT);
+        rl.leftMargin = gap;
+        row.addView(right, rl);
 
         LinearLayout top = new LinearLayout(c);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.TOP);
         title = Ui.heading(c, "");
-        title.setTextSize(26);
-        title.setPadding(0, 0, Ui.dp(c, 12), 0);
+        title.setPadding(0, Ui.dp(c, 4), Ui.dp(c, 12), 0);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView close = Ui.button(c, "✕", false);
-        close.setContentDescription("Закрыть");
-        close.setMinWidth(0);
-        close.setMinimumWidth(0);
-        close.setPadding(0, 0, 0, 0);
+        ImageView close = Ui.iconButton(c, R.drawable.ic_close, "Закрыть");
         close.setOnClickListener(v -> onClose.run());
-        top.addView(close, new LinearLayout.LayoutParams(Ui.dp(c, 64), Ui.dp(c, 64)));
+        top.addView(close, new LinearLayout.LayoutParams(Ui.dp(c, Ui.HEIGHT), Ui.dp(c, Ui.HEIGHT)));
         right.addView(top);
 
-        meta = Ui.text(c, "", 18, Ui.MUTED);
-        meta.setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 10));
+        meta = Ui.medium(c, "", 14, Ui.colors.dim);
+        meta.setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 14));
         right.addView(meta);
 
         ScrollView scroll = new ScrollView(c);
+        scroll.setVerticalScrollBarEnabled(false);
         LinearLayout texts = new LinearLayout(c);
         texts.setOrientation(LinearLayout.VERTICAL);
-        description = Ui.text(c, "", 20, Ui.TEXT);
-        description.setLineSpacing(0, 1.15f);
+        description = Ui.text(c, "", 16, Ui.colors.text);
+        description.setLineSpacing(0, 1.3f);
         texts.addView(description);
-        tags = Ui.text(c, "", 18, Ui.ACCENT);
-        tags.setPadding(0, Ui.dp(c, 12), 0, 0);
+        tags = new FlowLayout(c, Ui.dp(c, 8));
+        tags.setPadding(0, Ui.dp(c, 14), 0, 0);
         texts.addView(tags);
         scroll.addView(texts);
         right.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        status = Ui.text(c, "", 18, Ui.MUTED);
-        status.setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 6));
+        status = Ui.medium(c, "", 14, Ui.colors.dim);
+        status.setCompoundDrawablePadding(Ui.dp(c, 8));
+        status.setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 8));
         right.addView(status);
         bar = Ui.bar(c);
-        right.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 12)));
+        right.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 8)));
 
         LinearLayout buttons = new LinearLayout(c);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setPadding(0, Ui.dp(c, 12), 0, 0);
-        action = Ui.button(c, "Скачать", true);
+        buttons.setPadding(0, Ui.dp(c, 8), 0, 0);
+        action = Ui.button(c, "Скачать", Ui.Kind.PRIMARY);
         action.setOnClickListener(v -> onAction());
-        buttons.addView(action, new LinearLayout.LayoutParams(0, Ui.dp(c, 72), 1f));
-        delete = Ui.button(c, "Удалить", false);
+        buttons.addView(action, new LinearLayout.LayoutParams(0, Ui.dp(c, Ui.HEIGHT), 1f));
+        delete = Ui.button(c, "Удалить", Ui.Kind.DANGER);
         delete.setOnClickListener(v -> {
             if (item != null) {
                 Downloads.delete(c, item);
             }
         });
-        buttons.addView(delete, new LinearLayout.LayoutParams(0, Ui.dp(c, 72), 1f));
+        buttons.addView(delete, new LinearLayout.LayoutParams(0, Ui.dp(c, Ui.HEIGHT), 1f));
+        // "Поставить фоном" next to "Удалить" in the narrow panel
+        int side = Ui.dp(c, 12);
+        action.setPadding(side, 0, side, 0);
+        delete.setPadding(side, 0, side, 0);
         right.addView(buttons);
+    }
+
+    /** The status line in {@code color}: a mark of that colour, the text in it unless it says nothing special. */
+    private void setStatus(int color, String text) {
+        status.setText(text);
+        status.setTextColor(color == Ui.colors.good ? Ui.colors.text : color);
+        status.setCompoundDrawablesWithIntrinsicBounds(Ui.dot(c, color), null, null, null);
     }
 
     private static FrameLayout.LayoutParams match() {
@@ -183,14 +200,16 @@ final class Card {
         meta.setText(m);
         description.setText(it.description);
         description.setVisibility(it.description.isEmpty() ? View.GONE : View.VISIBLE);
-        StringBuilder t = new StringBuilder();
+        tags.removeAllViews();
         for (String id : it.tags) {
             Catalog.Tag tag = catalog.tags.get(id);
             if (tag != null) {
-                t.append(t.length() > 0 ? "  ·  " : "").append(tag.title);
+                TextView chip = Ui.chip(c, tag.title, 14, TAG_CHIP);
+                chip.setClickable(false);
+                tags.addView(chip);
             }
         }
-        tags.setText(t);
+        tags.setVisibility(tags.getChildCount() > 0 ? View.VISIBLE : View.GONE);
         root.setVisibility(View.VISIBLE);
         Posters.show(c, poster, it, 1060);
         poster.setVisibility(View.VISIBLE);
@@ -326,39 +345,47 @@ final class Card {
         Downloads.Progress p = Downloads.progress(item.id);
         Local.State s = Downloads.state(item.id);
         String err = Downloads.error(item.id);
-        bar.setVisibility(p != null ? View.VISIBLE : View.INVISIBLE);
+        bar.setVisibility(p != null ? View.VISIBLE : View.GONE);
         if (p != null) {
             bar.setIndeterminate(p.queued());
             bar.setProgress(p.percent());
-            status.setTextColor(Ui.MUTED);
-            status.setText(p.queued() ? "В очереди на скачивание"
+            setStatus(Ui.colors.dim, p.queued() ? "В очереди на скачивание"
                     : "Скачиваем: " + p.percent() + "%  (" + Ui.size(p.done) + " из " + Ui.size(p.total) + ")");
             action.setText("Отменить");
-            Ui.setPrimary(c, action, false);
+            Ui.setUsable(c, action, true, Ui.Kind.GLASS);
+            action.setVisibility(View.VISIBLE);
             delete.setVisibility(View.GONE);
             return;
         }
         delete.setVisibility(s == Local.State.DOWNLOADED || s == Local.State.OUTDATED ? View.VISIBLE : View.GONE);
-        Ui.setPrimary(c, action, true);
+        boolean scoro = Downloads.scoro();
+        boolean listed = Downloads.wallpaperValue(c, item) != null;
+        boolean background = Downloads.isWallpaper(c, item);
+        boolean applying = Downloads.applying(item.id);
         if (!err.isEmpty()) {
-            status.setTextColor(Ui.WARN);
-            status.setText(err);
+            setStatus(Ui.colors.warn, err);
+        } else if (s == Local.State.DOWNLOADED && background) {
+            setStatus(Ui.colors.accent, "Стоит фоном. Файл: " + local().getPath());
+        } else if (s == Local.State.DOWNLOADED && scoro && !listed) {
+            setStatus(Ui.colors.warn, "Скачано: " + local().getPath() + ". Scoro UI эту папку не видит — поменяйте "
+                    + "папку в настройках");
         } else if (s == Local.State.DOWNLOADED) {
-            status.setTextColor(Ui.GOOD);
-            status.setText("Скачано: " + local().getPath());
+            setStatus(Ui.colors.good, "Скачано: " + local().getPath());
         } else if (s == Local.State.OUTDATED) {
-            status.setTextColor(Ui.WARN);
-            status.setText(item.type == Catalog.Type.VIDEO ? "В папке другая версия ролика"
+            setStatus(Ui.colors.warn, item.type == Catalog.Type.VIDEO ? "В папке другая версия ролика"
                     : "В папке другая версия картинки");
         } else {
-            status.setTextColor(Ui.MUTED);
-            status.setText((item.type == Catalog.Type.VIDEO ? "Будет сохранён в " : "Будет сохранена в ")
+            setStatus(Ui.colors.dim, (item.type == Catalog.Type.VIDEO ? "Будет сохранён в " : "Будет сохранена в ")
                     + Prefs.folder(c, item.type));
         }
-        ((LinearLayout.LayoutParams) delete.getLayoutParams()).leftMargin =
-                s == Local.State.DOWNLOADED ? 0 : Ui.dp(c, 12);
-        if (s == Local.State.DOWNLOADED) {
+        boolean noAction = s == Local.State.DOWNLOADED && (background || !listed || !scoro);
+        ((LinearLayout.LayoutParams) delete.getLayoutParams()).leftMargin = noAction ? 0 : Ui.dp(c, 10);
+        Ui.setUsable(c, action, !applying, Ui.Kind.PRIMARY);
+        if (noAction) {
             action.setVisibility(View.GONE);
+        } else if (s == Local.State.DOWNLOADED) {
+            action.setVisibility(View.VISIBLE);
+            action.setText(applying ? "Ставим фоном…" : "Поставить фоном");
         } else {
             action.setVisibility(View.VISIBLE);
             action.setText(s == Local.State.OUTDATED ? "Обновить" : err.isEmpty() ? "Скачать" : "Скачать ещё раз");
@@ -371,6 +398,8 @@ final class Card {
         }
         if (Downloads.progress(item.id) != null) {
             Downloads.cancel(item.id);
+        } else if (Downloads.state(item.id) == Local.State.DOWNLOADED) {
+            Downloads.setWallpaper(c, item);
         } else {
             Downloads.download(c, catalog.url, item);
         }

@@ -1,20 +1,25 @@
 #!/bin/bash
 # Builds io.github.adyachenko.wallpapers ("Обои") without Gradle: aapt2 -> javac -> d8 -> zipalign -> apksigner.
-#   ./build.sh
+#   ./build.sh            signed by the release key -> build/wallpapers.apk
+#   ./build.sh --dev-key  signed by a throwaway key made in build/ -> build/wallpapers-dev.apk (CI: it does not
+#                         update an installed release copy)
 # The release key: WALLPAPERS_KEYSTORE (default ~/.config/car-wallpapers/release.keystore, alias wallpapers), its
 # password from WALLPAPERS_KEYSTORE_PASS or the macOS keychain item car-wallpapers-release-keystore; the signed APK
-# must carry the certificate RELEASE_CERT. versionCode and versionName come from AndroidManifest.xml.
-# Output: build/wallpapers.apk (build/ is recreated).
+# must carry the certificate RELEASE_CERT. versionCode and versionName come from AndroidManifest.xml. The SDK and the
+# JDK: sdk.sh. build/ is recreated.
 set -euo pipefail
 cd "$(dirname "$0")"
 
+DEV=
+case "${1:-}" in
+    "") ;;
+    --dev-key) DEV=1 ;;
+    *) echo "usage: $0 [--dev-key]" >&2; exit 2 ;;
+esac
+
 # SHA-256 of the release signing certificate, as apksigner verify --print-certs shows it.
 RELEASE_CERT=1896123b728facb62e8271594a73e28228b06a671b4ea6b31dfbd7e5fcd971eb
-SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
-BT="$SDK/build-tools/35.0.0"
-JAR="$SDK/platforms/android-35/android.jar"
-export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
-export PATH="$JAVA_HOME/bin:$PATH"
+. ./sdk.sh
 OUT=build
 
 rm -rf "$OUT"
@@ -30,6 +35,19 @@ javac -Xlint:all,-options -Werror -source 8 -target 8 -bootclasspath "$JAR:$BT/c
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
 zip -qj "$OUT/unsigned.apk" "$OUT/dex/classes.dex"
 "$BT/zipalign" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
+
+if [ -n "$DEV" ]; then
+    # A new key on every build: nothing to keep secret, and the APK never passes for the release one.
+    DEV_PASS=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    export DEV_PASS
+    keytool -genkeypair -keystore "$OUT/dev.keystore" -storetype PKCS12 -storepass:env DEV_PASS -alias wallpapers \
+        -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Wallpapers dev"
+    "$BT/apksigner" sign --ks "$OUT/dev.keystore" --ks-key-alias wallpapers --ks-pass env:DEV_PASS \
+        --out "$OUT/wallpapers-dev.apk" "$OUT/aligned.apk"
+    "$BT/apksigner" verify "$OUT/wallpapers-dev.apk"
+    echo "$OUT/wallpapers-dev.apk"
+    exit 0
+fi
 
 KS="${WALLPAPERS_KEYSTORE:-$HOME/.config/car-wallpapers/release.keystore}"
 if [ ! -f "$KS" ]; then

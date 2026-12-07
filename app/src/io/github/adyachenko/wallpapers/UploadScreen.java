@@ -9,8 +9,6 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,7 +19,6 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.util.Log;
 import android.util.LruCache;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -57,6 +54,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class UploadScreen {
     private static final String TAG = "Wallpapers";
     private static final int COLUMNS = 4;
+    private static final int CHIP = 44;
     private static final int MEDIA_LIMIT = 400;
     private static final long PROGRESS_EVERY_MS = 250;
 
@@ -108,35 +106,38 @@ final class UploadScreen {
         this.c = c;
         this.onClose = onClose;
         root = new FrameLayout(c);
-        root.setBackgroundColor(Ui.BG);
         root.setClickable(true);
         root.setVisibility(View.GONE);
 
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        int pad = dp(24);
-        row.setPadding(pad, dp(16), pad, dp(16));
+        int gap = dp(16);
+        row.setPadding(gap, gap, gap, gap);
         root.addView(row, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout left = new LinearLayout(c);
         left.setOrientation(LinearLayout.VERTICAL);
-        TextView pick = Ui.text(c, "Видео и картинки на магнитоле, сначала новые", 18, Ui.MUTED);
-        pick.setPadding(dp(4), dp(4), 0, dp(12));
+        left.setBackground(Ui.panel(c));
+        left.setPadding(dp(14), dp(14), dp(14), 0);
+        TextView pick = Ui.label(c, "Видео и картинки на магнитоле, сначала новые");
+        pick.setPadding(dp(4), dp(2), 0, dp(12));
         left.addView(pick);
         FrameLayout gridBox = new FrameLayout(c);
         grid = new GridView(c);
         grid.setNumColumns(COLUMNS);
-        grid.setHorizontalSpacing(dp(12));
-        grid.setVerticalSpacing(dp(12));
+        grid.setHorizontalSpacing(dp(10));
+        grid.setVerticalSpacing(dp(10));
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         grid.setSelector(Ui.color(Color.TRANSPARENT));
+        grid.setCacheColorHint(Color.TRANSPARENT);
+        grid.setVerticalScrollBarEnabled(false);
         grid.setClipToPadding(false);
-        grid.setPadding(0, 0, 0, dp(16));
+        grid.setPadding(0, 0, 0, dp(14));
         grid.setAdapter(adapter);
         grid.setOnItemClickListener((parent, view, position, id) -> choose(media.get(position)));
         gridBox.addView(grid);
-        gridNote = Ui.text(c, "", 20, Ui.MUTED);
+        gridNote = Ui.text(c, "", 18, Ui.colors.dim);
         gridNote.setGravity(Gravity.CENTER);
         gridBox.addView(gridNote, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
@@ -145,55 +146,53 @@ final class UploadScreen {
 
         LinearLayout right = new LinearLayout(c);
         right.setOrientation(LinearLayout.VERTICAL);
-        right.setPadding(dp(24), 0, 0, 0);
-        row.addView(right, new LinearLayout.LayoutParams(dp(520), ViewGroup.LayoutParams.MATCH_PARENT));
+        right.setBackground(Ui.drawer(c));
+        right.setPadding(dp(20), dp(20), dp(20), dp(20));
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(dp(520), ViewGroup.LayoutParams.MATCH_PARENT);
+        rl.leftMargin = gap;
+        row.addView(right, rl);
 
         LinearLayout top = new LinearLayout(c);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
         TextView heading = Ui.heading(c, "Загрузить заставку");
-        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
         top.addView(heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView close = Ui.button(c, "✕", false);
-        close.setContentDescription("Закрыть");
-        close.setMinWidth(0);
-        close.setMinimumWidth(0);
-        close.setPadding(0, 0, 0, 0);
+        ImageView close = Ui.iconButton(c, R.drawable.ic_close, "Закрыть");
         close.setOnClickListener(v -> onClose.run());
-        top.addView(close, new LinearLayout.LayoutParams(dp(64), dp(64)));
+        top.addView(close, new LinearLayout.LayoutParams(dp(Ui.HEIGHT), dp(Ui.HEIGHT)));
         right.addView(top);
 
         ScrollView scroll = new ScrollView(c);
+        scroll.setVerticalScrollBarEnabled(false);
         LinearLayout col = new LinearLayout(c);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(0, dp(8), 0, dp(24));
+        col.setPadding(0, dp(10), 0, dp(16));
         scroll.addView(col);
         right.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        done = Ui.text(c, "", 19, Ui.GOOD);
+        done = Ui.medium(c, "", 16, Ui.colors.good);
         done.setPadding(0, 0, 0, dp(8));
         done.setVisibility(View.GONE);
         col.addView(done);
         hint = Ui.text(c, "Выберите слева видео или картинку. Заставка уйдёт на проверку владельцу каталога, после "
                 + "одобрения она появится в каталоге у всех.\nВидео — mp4 или mov до 60 с, 50 МБ и кадра 1920×1080, "
-                + "картинка — jpeg, png или webp до 15 МБ. Кадр приводится к 1920×720 с обрезкой по центру.", 18,
-                Ui.MUTED);
-        hint.setLineSpacing(0, 1.1f);
+                + "картинка — jpeg, png или webp до 15 МБ. Кадр приводится к 1920×720 с обрезкой по центру.", 16,
+                Ui.colors.dim);
+        hint.setLineSpacing(0, 1.25f);
         col.addView(hint);
 
         form = new LinearLayout(c);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setVisibility(View.GONE);
         col.addView(form);
-        fileName = Ui.text(c, "", 20, Ui.TEXT);
-        fileName.setTypeface(Typeface.DEFAULT_BOLD);
+        fileName = Ui.medium(c, "", 18, Ui.colors.text);
         fileName.setSingleLine(true);
         fileName.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         form.addView(fileName);
-        fileInfo = Ui.text(c, "", 18, Ui.MUTED);
-        fileInfo.setPadding(0, dp(4), 0, 0);
+        fileInfo = Ui.medium(c, "", 14, Ui.colors.dim);
+        fileInfo.setPadding(0, dp(6), 0, 0);
         form.addView(fileInfo);
-        problems = Ui.text(c, "", 18, Ui.WARN);
+        problems = Ui.text(c, "", 14, Ui.colors.warn);
         problems.setPadding(0, dp(8), 0, 0);
         form.addView(problems);
 
@@ -204,16 +203,12 @@ final class UploadScreen {
         title.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_FULLSCREEN);
         title.setFilters(new InputFilter[] {new InputFilter.LengthFilter(Api.TITLE_MAX)});
         title.setHint("Например: Двор зимним вечером");
-        title.setHintTextColor(Ui.DIM);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        title.setTextColor(Ui.TEXT);
-        title.setBackground(Ui.round(c, Ui.CARD, 10));
-        title.setPadding(dp(16), 0, dp(16), 0);
+        Ui.field(c, title);
         title.setOnEditorActionListener((v, action, event) -> {
             hideKeyboard();
             return true;
         });
-        form.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+        form.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(Ui.HEIGHT)));
         tagsLabel = label("Теги — необязательно");
         form.addView(tagsLabel);
         tagFlow = new FlowLayout(c, dp(8));
@@ -224,30 +219,32 @@ final class UploadScreen {
         actions.setPadding(0, dp(4), 0, 0);
         actions.setVisibility(View.GONE);
         right.addView(actions);
-        status = Ui.text(c, "", 18, Ui.MUTED);
-        status.setPadding(0, dp(4), 0, dp(6));
+        status = Ui.medium(c, "", 14, Ui.colors.dim);
+        status.setPadding(0, dp(4), 0, dp(8));
         status.setVisibility(View.GONE);
         actions.addView(status);
         bar = Ui.bar(c);
         bar.setVisibility(View.GONE);
-        actions.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12)));
-        send = Ui.button(c, "Отправить", true);
+        actions.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
+        send = Ui.button(c, "Отправить", Ui.Kind.PRIMARY);
         send.setOnClickListener(v -> onSend());
-        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(72));
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(Ui.HEIGHT));
         sl.topMargin = dp(8);
         actions.addView(send, sl);
 
         LinearLayout mineTop = new LinearLayout(c);
         mineTop.setOrientation(LinearLayout.HORIZONTAL);
         mineTop.setGravity(Gravity.CENTER_VERTICAL);
-        mineTop.setPadding(0, dp(28), 0, dp(8));
-        TextView mineHeading = Ui.heading(c, "Мои загрузки");
+        mineTop.setPadding(0, dp(24), 0, dp(10));
+        TextView mineHeading = Ui.medium(c, "Мои загрузки", 18, Ui.colors.text);
         mineTop.addView(mineHeading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView refresh = Ui.button(c, "Обновить", false);
+        TextView refresh = Ui.button(c, "Обновить", Ui.Kind.GLASS);
         refresh.setOnClickListener(v -> loadMine());
-        mineTop.addView(refresh, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(56)));
+        mineTop.addView(refresh, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(Ui.HEIGHT)));
         col.addView(mineTop);
-        mineNote = Ui.text(c, "", 18, Ui.MUTED);
+        mineNote = Ui.text(c, "", 16, Ui.colors.dim);
         col.addView(mineNote);
         mine = new LinearLayout(c);
         mine.setOrientation(LinearLayout.VERTICAL);
@@ -262,8 +259,8 @@ final class UploadScreen {
     }
 
     private TextView label(String s) {
-        TextView t = Ui.text(c, s, 18, Ui.MUTED);
-        t.setPadding(0, dp(18), 0, dp(8));
+        TextView t = Ui.label(c, s);
+        t.setPadding(dp(2), dp(18), 0, dp(8));
         return t;
     }
 
@@ -293,7 +290,7 @@ final class UploadScreen {
             chosen = null;
             chosenTags.clear();
             title.setText("");
-            setStatus(Ui.MUTED, "");
+            setStatus(Ui.colors.dim, "");
             done.setVisibility(View.GONE);
         }
     }
@@ -470,7 +467,7 @@ final class UploadScreen {
         chosen = m;
         if (m != null) {
             done.setVisibility(View.GONE);
-            setStatus(Ui.MUTED, "");
+            setStatus(Ui.colors.dim, "");
         }
         render();
     }
@@ -493,14 +490,10 @@ final class UploadScreen {
         bar.setVisibility(sending ? View.VISIBLE : View.GONE);
         if (sending) {
             send.setText("Отменить");
-            Ui.setPrimary(c, send, false);
-            send.setEnabled(true);
-            send.setAlpha(1f);
+            Ui.setUsable(c, send, true, Ui.Kind.GLASS);
         } else {
             send.setText("Отправить");
-            Ui.setPrimary(c, send, true);
-            send.setEnabled(why.isEmpty());
-            send.setAlpha(why.isEmpty() ? 1f : 0.4f);
+            Ui.setUsable(c, send, why.isEmpty(), Ui.Kind.PRIMARY);
         }
     }
 
@@ -515,12 +508,8 @@ final class UploadScreen {
         for (Catalog.TagGroup g : catalog.groups) {
             for (Catalog.Tag tag : g.tags) {
                 boolean on = chosenTags.contains(tag.id);
-                TextView chip = Ui.text(c, tag.title, 18, on ? Ui.ON_ACCENT : Ui.TEXT);
-                chip.setGravity(Gravity.CENTER);
-                chip.setMinHeight(dp(56));
-                chip.setPadding(dp(16), 0, dp(16), 0);
-                chip.setBackground(on ? Ui.round(c, Ui.ACCENT, 28) : Ui.pressable(c, Ui.CARD, Ui.CARD_PRESSED, 28));
-                chip.setEnabled(!sending);
+                TextView chip = Ui.chip(c, tag.title, 16, CHIP);
+                Ui.setChip(c, chip, on, !sending, CHIP);
                 chip.setOnClickListener(v -> {
                     if (!chosenTags.remove(tag.id)) {
                         chosenTags.add(tag.id);
@@ -535,7 +524,7 @@ final class UploadScreen {
     private void onSend() {
         if (sending) {
             cancel.set(true);
-            setStatus(Ui.MUTED, "Отменяем…");
+            setStatus(Ui.colors.dim, "Отменяем…");
             return;
         }
         Media m = chosen;
@@ -545,7 +534,7 @@ final class UploadScreen {
         String name = title.getText().toString().trim();
         String bad = Api.titleProblem(name);
         if (bad != null) {
-            setStatus(Ui.WARN, bad);
+            setStatus(Ui.colors.warn, bad);
             title.requestFocus();
             return;
         }
@@ -553,7 +542,7 @@ final class UploadScreen {
         try {
             url = Api.uploadUrl(catalogUrl(), Prefs.client(c), name, new ArrayList<>(chosenTags), m.name);
         } catch (IllegalArgumentException e) {
-            setStatus(Ui.WARN, "Неверный адрес каталога: " + e.getMessage());
+            setStatus(Ui.colors.warn, "Неверный адрес каталога: " + e.getMessage());
             return;
         }
         hideKeyboard();
@@ -562,7 +551,7 @@ final class UploadScreen {
         cancel = stop;
         bar.setIndeterminate(false);
         bar.setProgress(0);
-        setStatus(Ui.MUTED, "Отправляем…");
+        setStatus(Ui.colors.dim, "Отправляем…");
         render();
         Uri uri = ContentUris.withAppendedId(base(m.video), m.id);
         ContentResolver cr = c.getContentResolver();
@@ -624,9 +613,9 @@ final class UploadScreen {
     private void finished(Media m, String name, String error, boolean cancelled) {
         sending = false;
         if (cancelled) {
-            setStatus(Ui.MUTED, "Отправка отменена");
+            setStatus(Ui.colors.dim, "Отправка отменена");
         } else if (error != null) {
-            setStatus(Ui.WARN, "Не отправилось: " + error);
+            setStatus(Ui.colors.warn, "Не отправилось: " + error);
         } else {
             chosen = null;
             title.setText("");
@@ -644,7 +633,7 @@ final class UploadScreen {
         String url = catalogUrl();
         String client = Prefs.client(c);
         mineNote.setText("Загружаем…");
-        mineNote.setTextColor(Ui.MUTED);
+        mineNote.setTextColor(Ui.colors.dim);
         mineNote.setVisibility(View.VISIBLE);
         WORK.execute(() -> {
             List<Api.Upload> list = null;
@@ -665,7 +654,7 @@ final class UploadScreen {
     private void showMine(List<Api.Upload> list, String error) {
         if (list == null) {
             mineNote.setText("Не загрузились: " + error);
-            mineNote.setTextColor(Ui.WARN);
+            mineNote.setTextColor(Ui.colors.warn);
             return;
         }
         mine.removeAllViews();
@@ -674,18 +663,18 @@ final class UploadScreen {
         for (Api.Upload u : list) {
             LinearLayout r = new LinearLayout(c);
             r.setOrientation(LinearLayout.VERTICAL);
-            r.setPadding(dp(16), dp(10), dp(16), dp(10));
-            r.setBackground(Ui.round(c, Ui.CARD, 10));
-            TextView t = Ui.text(c, u.title.isEmpty() ? "Без названия" : u.title, 19, Ui.TEXT);
+            r.setPadding(dp(16), dp(12), dp(16), dp(12));
+            r.setBackground(Ui.outlined(c, Ui.colors.glass, Ui.colors.stroke, Ui.CONTROL));
+            TextView t = Ui.text(c, u.title.isEmpty() ? "Без названия" : u.title, 16, Ui.colors.text);
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
             r.addView(t);
             String kind = "video".equals(u.type) ? "видео" : "image".equals(u.type) ? "картинка" : "";
             String when = Api.when(u.created, TimeZone.getDefault());
-            TextView meta = Ui.text(c, (kind.isEmpty() ? "" : kind + "  ·  ") + when, 16, Ui.MUTED);
+            TextView meta = Ui.medium(c, (kind.isEmpty() ? "" : kind + "  ·  ") + when, 14, Ui.colors.dim);
             meta.setPadding(0, dp(2), 0, 0);
             r.addView(meta);
-            TextView s = Ui.text(c, u.statusText(), 18, statusColor(u.status));
+            TextView s = Ui.medium(c, u.statusText(), 14, statusColor(u.status));
             s.setPadding(0, dp(4), 0, 0);
             r.addView(s);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -698,12 +687,12 @@ final class UploadScreen {
     private static int statusColor(String status) {
         switch (status) {
             case "approved":
-                return Ui.GOOD;
+                return Ui.colors.good;
             case "rejected":
             case "failed":
-                return Ui.WARN;
+                return Ui.colors.warn;
             default:
-                return Ui.ACCENT;
+                return Ui.colors.accent;
         }
     }
 
@@ -733,25 +722,27 @@ final class UploadScreen {
         }
     }
 
-    /** A thumbnail with the length of a video and the file name. */
+    /** A thumbnail with the length of a video and the file name; the chosen one framed in the accent. */
     private final class Cell {
         final LinearLayout root = new LinearLayout(c);
         final ImageView image = new ImageView(c);
-        final TextView length = Ui.text(c, "", 16, Ui.TEXT);
-        final TextView name = Ui.text(c, "", 17, Ui.TEXT);
+        final TextView length = Ui.medium(c, "", 14, Color.WHITE);
+        final TextView name = Ui.text(c, "", 14, Ui.colors.dim);
 
         Cell() {
             root.setOrientation(LinearLayout.VERTICAL);
             root.setTag(this);
-            root.setPadding(dp(4), dp(4), dp(4), dp(8));
+            root.setPadding(dp(6), dp(6), dp(6), dp(8));
             FrameLayout frame = new FrameLayout(c);
-            frame.setBackground(Ui.round(c, Color.rgb(0x0e, 0x12, 0x18), 10));
+            frame.setBackground(Ui.round(c, Ui.colors.placeholder, Ui.POSTER));
             frame.setClipToOutline(true);
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             frame.addView(image, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
-            length.setBackground(Ui.round(c, Color.argb(0xb3, 0, 0, 0), 8));
-            length.setPadding(dp(8), dp(2), dp(8), dp(2));
+            length.setGravity(Gravity.CENTER);
+            length.setMinHeight(dp(26));
+            length.setBackground(Ui.round(c, Ui.ON_PICTURE_STRONG, 13));
+            length.setPadding(dp(10), 0, dp(10), 0);
             FrameLayout.LayoutParams ll = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
             ll.rightMargin = dp(8);
@@ -760,7 +751,7 @@ final class UploadScreen {
             root.addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(140)));
             name.setSingleLine(true);
             name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-            name.setPadding(dp(6), dp(6), dp(6), 0);
+            name.setPadding(dp(4), dp(8), dp(4), 0);
             root.addView(name);
         }
 
@@ -769,11 +760,8 @@ final class UploadScreen {
             name.setText(m.name);
             length.setText(m.video ? (m.seconds > 0 ? Ui.duration(m.seconds) : "видео") : "картинка");
             boolean on = chosen != null && chosen.id == m.id && chosen.video == m.video;
-            GradientDrawable g = Ui.round(c, on ? Ui.CARD_PRESSED : Color.TRANSPARENT, 12);
-            if (on) {
-                g.setStroke(dp(3), Ui.ACCENT);
-            }
-            root.setBackground(g);
+            root.setBackground(on ? Ui.outlined(c, Ui.alpha(Ui.colors.accent, 0.22f), Ui.colors.accent, 20)
+                    : Ui.pressable(Ui.round(c, Color.TRANSPARENT, 20), Ui.round(c, Ui.colors.placeholder, 20)));
         }
     }
 }

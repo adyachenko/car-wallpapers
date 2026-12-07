@@ -125,11 +125,10 @@ final class Catalog {
         final double duration;
         final String added;
         final long downloads;
-        final String source;
 
         Item(String id, Type type, String title, String description, List<String> tags, String file,
                 String extension, String poster, long size, String sha256, int width, int height, double duration,
-                String added, long downloads, String source) {
+                String added, long downloads) {
             this.id = id;
             this.type = type;
             this.title = title;
@@ -145,7 +144,6 @@ final class Catalog {
             this.duration = duration;
             this.added = added;
             this.downloads = downloads;
-            this.source = source;
         }
 
         /** The name in the folder of its type. */
@@ -293,7 +291,7 @@ final class Catalog {
         return new Item(id, type, title(Json.str(o, "title"), id), Json.str(o, "description").trim(),
                 Collections.unmodifiableList(tags), file, ext, poster, size, sha, (int) Json.integer(o, "width", 0),
                 (int) Json.integer(o, "height", 0), type == Type.VIDEO ? Json.number(o, "duration", 0) : 0,
-                Json.str(o, "added"), Math.max(0, Json.integer(o, "downloads", 0)), Json.str(o, "source"));
+                Json.str(o, "added"), Math.max(0, Json.integer(o, "downloads", 0)));
     }
 
     private static String title(String t, String id) {

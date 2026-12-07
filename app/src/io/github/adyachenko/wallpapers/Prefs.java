@@ -6,8 +6,12 @@ import android.content.SharedPreferences;
 /** Settings and the state of the update check. */
 final class Prefs {
     static final String DEFAULT_CATALOG = "https://wallpapers.example/catalog.json";
-    static final String DEFAULT_VIDEO_FOLDER = "/storage/emulated/0/Movies/Wallpapers";
-    static final String DEFAULT_IMAGE_FOLDER = "/storage/emulated/0/Pictures/Wallpapers";
+    /** Folders Scoro UI lists (see {@link Scoro}). */
+    static final String DEFAULT_VIDEO_FOLDER = Scoro.VIDEO_DIR + "/Wallpapers";
+    static final String DEFAULT_IMAGE_FOLDER = Scoro.DIR + "/Wallpapers";
+    /** The folders of versions before 1.5: Scoro UI does not list them, their files move to the new ones. */
+    static final String OLD_VIDEO_FOLDER = "/storage/emulated/0/Movies/Wallpapers";
+    static final String OLD_IMAGE_FOLDER = "/storage/emulated/0/Pictures/Wallpapers";
 
     private static final String FILE = "wallpapers";
     private static final String CATALOG_URL = "catalog_url";
@@ -18,6 +22,7 @@ final class Prefs {
     private static final String UPDATE_CHECKED = "update_checked";
     private static final String UPDATE_AVAILABLE = "update_available";
     private static final String UPDATE_ERROR = "update_error";
+    private static final String OLD_FOLDERS_MOVED = "old_folders_moved";
 
     private Prefs() {
     }
@@ -45,6 +50,36 @@ final class Prefs {
 
     static void setFolder(Context c, Catalog.Type type, String path) {
         p(c).edit().putString(type == Catalog.Type.VIDEO ? VIDEO_FOLDER : IMAGE_FOLDER, path).apply();
+    }
+
+    static String oldFolder(Catalog.Type type) {
+        return type == Catalog.Type.VIDEO ? OLD_VIDEO_FOLDER : OLD_IMAGE_FOLDER;
+    }
+
+    /**
+     * Whether the files of {@code type} still have to move from the old default folder to the new one: once per
+     * installation, and only when the folder was not set by hand. A folder saved as the old default counts as not set,
+     * and goes back to the new default here.
+     */
+    static boolean oldFolderPending(Context c, Catalog.Type type) {
+        SharedPreferences p = p(c);
+        if (p.getBoolean(OLD_FOLDERS_MOVED, false)) {
+            return false;
+        }
+        String key = type == Catalog.Type.VIDEO ? VIDEO_FOLDER : IMAGE_FOLDER;
+        String saved = p.getString(key, null);
+        if (saved == null) {
+            return true;
+        }
+        if (Scoro.normalize(saved).equals(oldFolder(type))) {
+            p.edit().remove(key).apply();
+            return true;
+        }
+        return false;
+    }
+
+    static void setOldFoldersMoved(Context c) {
+        p(c).edit().putBoolean(OLD_FOLDERS_MOVED, true).apply();
     }
 
     static Catalog.Sort sort(Context c) {

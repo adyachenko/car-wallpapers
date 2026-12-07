@@ -1,23 +1,83 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A wide screen with hills and a moon: a video wallpaper for the head unit. -->
+<!-- Launcher icon in the style of the head unit's own apps: a full square (the launcher rounds it),
+     black with a golden glow (moonlight) rising from the bottom edges, a wide screen with
+     mountains in a white to cream gradient and a yellow moon. The intrinsic size is large: the launcher
+     tiles on the car are much bigger than 48dp. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="192dp"
+    android:height="192dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <!-- Elliptical glow: a circular gradient stretched 1.78 times horizontally. -->
+    <group
+        android:pivotX="96"
+        android:pivotY="108"
+        android:scaleX="1.78">
+        <path android:pathData="M42.07,0h107.86v192h-107.86z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:centerX="96"
+                    android:centerY="108"
+                    android:gradientRadius="100"
+                    android:type="radial">
+                    <item android:offset="0" android:color="#FF000000" />
+                    <item android:offset="0.37" android:color="#FF000000" />
+                    <item android:offset="0.42" android:color="#FF221804" />
+                    <item android:offset="0.58" android:color="#FF694B08" />
+                    <item android:offset="0.67" android:color="#FF9A741A" />
+                    <item android:offset="0.83" android:color="#FFD9AA34" />
+                    <item android:offset="1" android:color="#FF968A68" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Keeps the top black. -->
+    <path android:pathData="M0,0h192v192h-192z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="70"
+                android:endX="0"
+                android:endY="130"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF000000" />
+                <item android:offset="1" android:color="#00000000" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Screen: the frame, then the mountains along its bottom edge. -->
     <path
-        android:fillColor="#1E2A3A"
-        android:pathData="M54,4a50,50 0 1,0 0.01,0z" />
+        android:fillType="evenOdd"
+        android:pathData="M46,58h100a14,14 0 0 1 14,14v48a14,14 0 0 1 -14,14h-100a14,14 0 0 1 -14,-14v-48a14,14 0 0 1 14,-14z M47,67h98a6,6 0 0 1 6,6v46a6,6 0 0 1 -6,6h-98a6,6 0 0 1 -6,-6v-46a6,6 0 0 1 6,-6z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="30"
+                android:endX="0"
+                android:endY="162"
+                android:type="linear">
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="1" android:color="#FFFFEFC2" />
+            </gradient>
+        </aapt:attr>
+    </path>
     <path
-        android:fillColor="#2C3E57"
-        android:pathData="M18,34h72a6,6 0 0,1 6,6v28a6,6 0 0,1 -6,6h-72a6,6 0 0,1 -6,-6v-28a6,6 0 0,1 6,-6z" />
+        android:pathData="M41,111l25,-20l16,13l24,-24l45,37v2a6,6 0 0 1 -6,6h-98a6,6 0 0 1 -6,-6z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="30"
+                android:endX="0"
+                android:endY="162"
+                android:type="linear">
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="1" android:color="#FFFFEFC2" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Moon, a warm yellow. -->
     <path
-        android:fillColor="#5C7EA8"
-        android:pathData="M12,64l20,-14 14,9 16,-15 20,13 14,-8v19a6,6 0 0,1 -6,6h-72a6,6 0 0,1 -6,-6z" />
-    <path
-        android:fillColor="#E8C66A"
-        android:pathData="M76,40a6,6 0 1,0 0.01,0z" />
-    <path
-        android:fillColor="#E8C66A"
-        android:pathData="M48,80h12l3,8h-18z" />
+        android:fillColor="#FFFFC93D"
+        android:pathData="M131,75a7,7 0 1,1 0,14a7,7 0 1,1 0,-14z" />
 </vector>

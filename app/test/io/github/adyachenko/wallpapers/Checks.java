@@ -5,6 +5,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -38,6 +39,10 @@ public final class Checks {
         api();
         media();
         root();
+        scoro();
+        theme();
+        blur();
+        folder();
         if (failed > 0) {
             System.out.println(failed + " failed, " + passed + " passed");
             System.exit(1);
@@ -118,12 +123,12 @@ public final class Checks {
     private static Catalog sample() {
         return Catalog.parse(catalogText("3", String.join(",",
                 item("a", "winter", "\"pixel\",\"night\"", ",\"rating\":5,\"section\":\"old\",\"downloads\":5,"
-                        + "\"duration\":20.5,\"source\":\"official\""),
+                        + "\"duration\":20.5"),
                 item("b", "winter", "\"night\"", ",\"downloads\":0"),
                 item("c", "city", "\"pixel\",\"day\",\"unknown-tag\"", ",\"downloads\":7"),
                 item("d", "city", "\"pixel\",\"night\",\"lost\",\"winter\"", ",\"downloads\":5"),
-                entry("p", "image", "users/files/p.jpg", "winter", "\"day\"",
-                        ",\"downloads\":7,\"width\":1920,\"height\":720,\"duration\":3,\"source\":\"user\""),
+                entry("p", "image", "files/p.jpg", "winter", "\"day\"",
+                        ",\"downloads\":7,\"width\":1920,\"height\":720,\"duration\":3"),
                 entry("q", "image", "files/q.PNG", "city", "\"night\"", ",\"downloads\":-4"),
                 item("Bad_ID", "city", "", ""),
                 item("../evil", "city", "", ""),
@@ -158,14 +163,13 @@ public final class Checks {
         check("video type, name and mime", a.type == Catalog.Type.VIDEO && a.fileName().equals("a.mp4")
                 && a.mime().equals("video/mp4") && a.duration == 20.5);
         check("picture type, name and mime", p.type == Catalog.Type.IMAGE && p.fileName().equals("p.jpg")
-                && p.mime().equals("image/jpeg") && p.file.equals("https://wallpapers.example/users/files/p.jpg"));
+                && p.mime().equals("image/jpeg") && p.file.equals("https://wallpapers.example/files/p.jpg"));
         check("png in capitals is .png", q.type == Catalog.Type.IMAGE && q.fileName().equals("q.png")
                 && q.mime().equals("image/png"));
         check("a picture has no duration", p.duration == 0);
         check("picture size of the frame", p.width == 1920 && p.height == 720);
         check("downloads", a.downloads == 5 && c.byId.get("b").downloads == 0 && p.downloads == 7);
         check("negative downloads are none", q.downloads == 0);
-        check("source", a.source.equals("official") && p.source.equals("user") && q.source.isEmpty());
         check("unknown tag of an item dropped", c.byId.get("c").tags.equals(Arrays.asList("city", "pixel", "day")));
         check("every group with tags is a chip group, empty group hidden, orphan tag in Прочее",
                 c.groups.size() == 4 && c.groups.get(0).id.equals("season") && c.groups.get(1).id.equals("style")
@@ -242,9 +246,17 @@ public final class Checks {
         check("fixture parses", c.items.size() == 9 && c.skipped == 0 && c.groups.get(0).id.equals("season"));
         check("fixture has videos and pictures", c.filter(Catalog.Type.VIDEO, none, null).size() == 6
                 && c.filter(Catalog.Type.IMAGE, none, null).size() == 3);
+        // files/ is not in git: make.sh builds it, so a fresh checkout (CI) checks only what is committed.
+        File files = new File(dir, "files");
+        if (!files.isDirectory()) {
+            System.out.println("no " + files + " (test/fixtures/make.sh): sizes and sha256 of the fixture not checked");
+        }
         for (Catalog.Item it : c.items) {
-            File v = new File(dir, "files/" + it.fileName());
-            check("fixture " + it.id + " matches its size and sha256", Hashes.check(v, it.size, it.sha256) == null);
+            if (files.isDirectory()) {
+                File v = new File(files, it.fileName());
+                check("fixture " + it.id + " matches its size and sha256",
+                        Hashes.check(v, it.size, it.sha256) == null);
+            }
             check("fixture " + it.id + " has a poster", new File(dir, "posters/" + it.id + ".jpg").isFile());
         }
         String latest = new String(Files.readAllBytes(new File(dir, "app/latest.json").toPath()),
@@ -355,14 +367,14 @@ public final class Checks {
                 + "{\"id\":\"up-1\",\"title\":\"Мой двор\",\"type\":\"image\",\"status\":\"pending\","
                 + "\"created\":\"2026-12-04T09:00:00Z\"},"
                 + "{\"id\":\"up-2\",\"title\":\"Ёлка\",\"type\":\"video\",\"status\":\"approved\","
-                + "\"item\":\"u-7f3a9c2b\",\"created\":\"x\",\"extra\":[1]},"
+                + "\"item\":\"w-7f3a9c2b\",\"created\":\"x\",\"extra\":[1]},"
                 + "{\"id\":\"up-3\",\"status\":\"rejected\",\"reason\":\" Не по размеру \"},"
                 + "{\"id\":\"up-4\",\"status\":\"rejected\",\"reason\":\"\"},"
                 + "{\"id\":\"up-5\",\"status\":\"processing\"},{\"id\":\"up-6\",\"status\":\"failed\"},"
                 + "{\"title\":\"без id\"}, 7, {\"id\":\"up-7\",\"status\":\"later\"}]}");
         check("uploads parsed, broken ones skipped", ups.size() == 7 && ups.get(0).id.equals("up-1")
                 && ups.get(0).title.equals("Мой двор") && ups.get(0).type.equals("image")
-                && ups.get(1).item.equals("u-7f3a9c2b"));
+                && ups.get(1).item.equals("w-7f3a9c2b"));
         check("upload statuses in Russian", ups.get(0).statusText().equals("на проверке")
                 && ups.get(1).statusText().equals("в каталоге")
                 && ups.get(2).statusText().equals("отклонено: Не по размеру")
@@ -435,6 +447,145 @@ public final class Checks {
 
     private static void root() {
         check("shell quoting", Root.quote("/sdcard/it's here").equals("'/sdcard/it'\\''s here'"));
+    }
+
+    private static void scoro() {
+        Catalog.Type v = Catalog.Type.VIDEO;
+        Catalog.Type i = Catalog.Type.IMAGE;
+        check("a video in a subfolder of scorowp/video",
+                "video:Wallpapers/a.mp4".equals(Scoro.value("/storage/emulated/0/scorowp/video/Wallpapers", "a.mp4", v)));
+        check("a video in scorowp/video itself", "video:a.mp4".equals(Scoro.value(Scoro.VIDEO_DIR, "a.mp4", v)));
+        check("/sdcard and a trailing slash",
+                "video:Мои/a.mp4".equals(Scoro.value("/sdcard/scorowp/video/Мои/", "a.mp4", v)));
+        check("a picture in a subfolder of scorowp", "file:Wallpapers/a.jpg".equals(Scoro.value(
+                "/storage/self/primary/scorowp/Wallpapers", "a.jpg", i)));
+        check("a picture in scorowp itself", "file:a.png".equals(Scoro.value(Scoro.DIR, "a.png", i)));
+        check("Scoro UI does not look two levels down",
+                Scoro.value(Scoro.VIDEO_DIR + "/a/b", "a.mp4", v) == null && Scoro.value(Scoro.DIR + "/a/b", "a.jpg", i) == null);
+        check("pictures in scorowp/video are not listed", Scoro.value(Scoro.VIDEO_DIR, "a.jpg", i) == null);
+        check("videos outside scorowp/video are not listed", Scoro.value(Scoro.DIR + "/Wallpapers", "a.mp4", v) == null);
+        check("other folders are not listed", !Scoro.lists("/storage/emulated/0/Movies/Wallpapers", v)
+                && !Scoro.lists("/storage/emulated/0/scorowpx/video", v) && !Scoro.lists("/data/scorowp", i));
+        check("the default folders are listed", Scoro.lists(Prefs.DEFAULT_VIDEO_FOLDER, v)
+                && Scoro.lists(Prefs.DEFAULT_IMAGE_FOLDER, i));
+        check("the old default folders are not", !Scoro.lists(Prefs.OLD_VIDEO_FOLDER, v)
+                && !Scoro.lists(Prefs.OLD_IMAGE_FOLDER, i));
+        check("the stamp is dropped", Scoro.name("video:ScoroLw2/009.mp4#1796361743173").equals("video:ScoroLw2/009.mp4")
+                && Scoro.name("wallpaper").equals("wallpaper") && Scoro.name(null).isEmpty());
+        check("the command sets the value with a stamp as one word", Scoro.setCommand("video:My's/a b.mp4", 42).equals(
+                "content update --uri content://ru.scoro.x50.settings/key/launcher.wallpaper --bind "
+                        + "'value:s:video:My'\\''s/a b.mp4#42'"));
+        check("a video background is a file of scorowp/video",
+                new java.io.File(Scoro.VIDEO_DIR, "ScoroLw2/009.mp4").equals(Scoro.file("video:ScoroLw2/009.mp4")));
+        check("a picture background is a file of scorowp",
+                new java.io.File(Scoro.DIR, "Wallpapers/a.jpg").equals(Scoro.file("file:Wallpapers/a.jpg")));
+        check("the launcher's own pictures and odd values are no files", Scoro.file("wallpaper") == null
+                && Scoro.file("custom") == null && Scoro.file("video:") == null && Scoro.file(null) == null
+                && Scoro.file("file:../../data/x.jpg") == null);
+        check("wallpaper and wpN are the launcher's own", Scoro.builtIn("wallpaper") && Scoro.builtIn("wp1")
+                && Scoro.builtIn("wp30") && !Scoro.builtIn("custom") && !Scoro.builtIn("wpx")
+                && !Scoro.builtIn("video:wp1.mp4") && !Scoro.builtIn(null));
+    }
+
+    /** Day and night decided as Scoro UI decides them. */
+    private static void theme() {
+        check("NIGHT and DAY are fixed", Scoro.dark("NIGHT", null, null, 12, "day", 1, false)
+                && !Scoro.dark("DAY", null, null, 2, "night", 2, true) && Scoro.dark(" night ", null, null, 12, null, 0,
+                        false));
+        check("AUTO: day from 08:00 to 21:00 by default", !Scoro.dark("AUTO", null, null, 8, null, 0, true)
+                && !Scoro.dark("AUTO", null, null, 20, null, 0, true) && Scoro.dark("AUTO", null, null, 21, null, 0,
+                        false) && Scoro.dark("AUTO", null, null, 7, null, 0, false));
+        check("AUTO: its own hours", !Scoro.dark("AUTO", "06:30", "18:00", 6, null, 0, true)
+                && Scoro.dark("AUTO", "06:30", "18:00", 18, null, 0, false));
+        check("AUTO: a day across midnight", !Scoro.dark("AUTO", "20:00", "06:00", 23, null, 0, true)
+                && !Scoro.dark("AUTO", "20:00", "06:00", 3, null, 0, true)
+                && Scoro.dark("AUTO", "20:00", "06:00", 12, null, 0, false));
+        check("AUTO: an unreadable hour counts as 0, as in Scoro UI", Scoro.dark("AUTO", "x", "21:00", 22, null, 0, false)
+                && !Scoro.dark("AUTO", "x", "21:00", 0, null, 0, true));
+        check("CAR follows the car's light first", Scoro.dark("CAR", null, null, 12, "night", 1, false)
+                && !Scoro.dark("CAR", null, null, 0, "day", 2, true));
+        check("CAR without the car's light: the night mode of Android",
+                Scoro.dark("CAR", null, null, 12, null, 2, false) && !Scoro.dark("CAR", null, null, 0, "", 1, true));
+        check("CAR without either: the configuration", Scoro.dark("CAR", null, null, 12, null, 0, true)
+                && !Scoro.dark("CAR", null, null, 12, null, 0, false));
+        check("an unknown mode is CAR", Scoro.dark("SOMETHING", null, null, 12, "night", 0, false)
+                && !Scoro.dark(null, null, null, 0, "day", 0, true));
+    }
+
+    /** The frosted background: the blur keeps flat colour flat, spreads an edge, and the scrim tints. */
+    private static void blur() {
+        int w = 20;
+        int h = 6;
+        int[] flat = new int[w * h];
+        Arrays.fill(flat, 0xff336699);
+        Blur.blur(flat, w, h, 4, 3);
+        boolean same = true;
+        for (int p : flat) {
+            same &= p == 0xff336699;
+        }
+        check("a flat picture stays flat, edges included", same);
+        int[] edge = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                edge[y * w + x] = x < w / 2 ? 0xff000000 : 0xffffffff;
+            }
+        }
+        Blur.blur(edge, w, h, 2, 3);
+        int left = edge[2 * w] & 0xff;
+        int mid = edge[2 * w + w / 2 - 1] & 0xff;
+        int mid2 = edge[2 * w + w / 2] & 0xff;
+        int right = edge[2 * w + w - 1] & 0xff;
+        check("an edge is smoothed into a ramp", left == 0 && right == 255 && mid > 0 && mid < mid2 && mid2 < 255);
+        check("the blur keeps the picture opaque", edge[w + 7] >>> 24 == 255);
+        int[] px = {0xff000000, 0xffffffff};
+        Blur.over(px, 0x80ffffff);
+        check("a half white scrim over black and white", px[0] == 0xff808080 && px[1] == 0xffffffff);
+        int[] opaque = {0xff123456};
+        Blur.over(opaque, 0xffabcdef);
+        check("an opaque scrim covers", opaque[0] == 0xffabcdef);
+        int[] none = {0xff123456};
+        Blur.over(none, 0x00ffffff);
+        check("a clear scrim leaves the picture", none[0] == 0xff123456);
+        check("a black frame is blank", Blur.blank(new int[] {0xff000000, 0xff030303, 0x00000000}));
+        check("a dark night picture is not", !Blur.blank(new int[] {0xff000000, 0xff0a0c14})
+                && !Blur.blank(new int[] {0xff000000, 0xff000010}));
+    }
+
+    private static void folder() throws IOException {
+        File tmp = java.nio.file.Files.createTempDirectory("folder").toFile();
+        try {
+            File old = new File(tmp, "Movies/Wallpapers");
+            check("made the old folder", old.mkdirs() && new File(old, "sub").mkdir());
+            for (String name : new String[] {"a.mp4", "B.MP4", ".c.mp4.part", "d.jpg", "e.png", "f.gif"}) {
+                java.nio.file.Files.write(new File(old, name).toPath(), name.getBytes(StandardCharsets.UTF_8));
+            }
+            Folder from = new Folder(old.getPath());
+            List<String> videos = new ArrayList<>(from.files(Catalog.Type.VIDEO));
+            List<String> pictures = new ArrayList<>(from.files(Catalog.Type.IMAGE));
+            Collections.sort(videos);
+            Collections.sort(pictures);
+            check("videos by extension, hidden ones aside", videos.equals(Arrays.asList("B.MP4", "a.mp4")));
+            check("pictures by extension", pictures.equals(Arrays.asList("d.jpg", "e.png")));
+            Folder to = new Folder(new File(tmp, "scorowp/video/Wallpapers").getPath());
+            check("a folder that is not there yet lists empty", to.list(new HashMap<>()).isEmpty());
+            check("a file moves into a folder made on the way", to.take(new File(old, "a.mp4"), "a.mp4")
+                    && new File(to.dir, "a.mp4").isFile() && !new File(old, "a.mp4").exists());
+            java.nio.file.Files.write(new File(old, "a.mp4").toPath(), "other".getBytes(StandardCharsets.UTF_8));
+            check("a file of the same name stays where it is", !to.take(new File(old, "a.mp4"), "a.mp4")
+                    && new File(old, "a.mp4").isFile() && new File(to.dir, "a.mp4").length() == "a.mp4".length());
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
+    private static void deleteTree(File f) {
+        File[] in = f.listFiles();
+        if (in != null) {
+            for (File x : in) {
+                deleteTree(x);
+            }
+        }
+        f.delete();
     }
 
     private static List<String> ids(List<Catalog.Item> items) {

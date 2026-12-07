@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 mkdir -p files posters app
 rm -f files/* posters/*.jpg
 
-# id|source|seconds|crf
+# id|lavfi source|seconds|crf
 VIDEOS=(
   "winter-snowfield|cellauto=rule=18:s=1920x720:rate=30,format=yuv420p|6|40"
   "winter-aurora|gradients=s=1920x720:speed=0.02:n=4:r=30,format=yuv420p|6|36"
@@ -24,10 +24,10 @@ for v in "${VIDEOS[@]}"; do
   ffmpeg -loglevel error -y -ss 1 -i "files/$id.mp4" -frames:v 1 -vf scale=960:360 -q:v 4 "posters/$id.jpg"
 done
 
-# file|source: one frame of a test source
+# file|lavfi source: one frame of it
 PICTURES=(
   "winter-dusk.jpg|gradients=s=1920x720:n=3:seed=7:c0=#1a2340:c1=#5a6fa8:c2=#e8c66a"
-  "u-city-lights.jpg|mandelbrot=s=1920x720:start_scale=0.4:inner=period"
+  "w-0c1a7e5b.jpg|mandelbrot=s=1920x720:start_scale=0.4:inner=period"
   "nature-cells.png|life=s=480x180:mold=20:ratio=0.3:life_color=#5cc98a:death_color=#123018,scale=1920:720:flags=neighbor"
 )
 for p in "${PICTURES[@]}"; do
@@ -38,30 +38,30 @@ done
 
 python3 -I - <<'PY'
 import hashlib, json, subprocess
-# id: file, title, description, tags (season first), downloads, source; newest first
+# id: file, title, description, tags (season first), downloads; newest first
 meta = [
   ("winter-dusk", "winter-dusk.jpg", "Зимние сумерки", "Градиент от ночной синевы к закатному золоту.",
-   ["winter", "abstract", "night"], 3, "official"),
-  ("u-city-lights", "u-city-lights.jpg", "Огни города", "Фрактал в цветах ночного города: картинка пользователя.",
-   ["city", "abstract", "night"], 0, "user"),
+   ["winter", "abstract", "night"], 3),
+  ("w-0c1a7e5b", "w-0c1a7e5b.jpg", "Огни города", "Фрактал в цветах ночного города.",
+   ["city", "abstract", "night"], 0),
   ("nature-cells", "nature-cells.png", "Зелёные клетки", "Игра «Жизнь» зелёным по тёмному, картинка в png.",
-   ["nature", "pixel-art", "day"], 9, "official"),
+   ["nature", "pixel-art", "day"], 9),
   ("winter-snowfield", "winter-snowfield.mp4", "Снежное поле",
    "Клеточный автомат рисует сугробы, которые медленно сползают вниз.", ["winter", "pixel-art", "snowfall", "night"],
-   12, "official"),
+   12),
   ("winter-aurora", "winter-aurora.mp4", "Северное сияние", "Плавные переливы цвета, как сияние над тундрой.",
-   ["winter", "abstract", "night"], 3, "official"),
+   ["winter", "abstract", "night"], 3),
   ("city-night-grid", "city-night-grid.mp4", "Ночная сетка",
-   "Тестовая таблица в приглушённых цветах: город после полуночи.", ["city", "abstract", "night"], 0, "official"),
+   "Тестовая таблица в приглушённых цветах: город после полуночи.", ["city", "abstract", "night"], 0),
   ("city-neon-life", "city-neon-life.mp4", "Неоновая жизнь", "Игра «Жизнь» неоновыми клетками, крупный пиксель.",
-   ["city", "pixel-art", "night"], 27, "official"),
+   ["city", "pixel-art", "night"], 27),
   ("nature-mandelbrot", "nature-mandelbrot.mp4", "Фрактальный лес", "Множество Мандельброта в бесконечном приближении.",
-   ["nature", "abstract", "day"], 1, "official"),
+   ["nature", "abstract", "day"], 1),
   ("nature-sea-big", "nature-sea-big.mp4", "Шумное море", "Крупный файл с шумом — на нём видно прогресс скачивания.",
-   ["nature", "realistic", "day"], 0, "official"),
+   ["nature", "realistic", "day"], 0),
 ]
 items = []
-for n, (iid, file, title, desc, tags, downloads, source) in enumerate(meta):
+for n, (iid, file, title, desc, tags, downloads) in enumerate(meta):
     path = f"files/{file}"
     data = open(path, "rb").read()
     video = file.endswith(".mp4")
@@ -71,7 +71,7 @@ for n, (iid, file, title, desc, tags, downloads, source) in enumerate(meta):
         item["duration"] = round(float(subprocess.check_output(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]).decode()), 1)
     item.update({"size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-                 "added": f"2026-12-{12 - n:02d}T12:00:00Z", "downloads": downloads, "source": source})
+                 "added": f"2026-12-{12 - n:02d}T12:00:00Z", "downloads": downloads})
     items.append(item)
 catalog = {
   "format": 3, "updated": "2026-12-03T12:00:00Z",

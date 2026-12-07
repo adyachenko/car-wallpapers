@@ -1,10 +1,10 @@
 package io.github.adyachenko.wallpapers;
 
 import android.content.Context;
+import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,16 +17,19 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Settings over the grid: rereading the catalog, the folders for videos and for pictures, the app updates, and, after
- * a long press on the heading, the address of the catalog.
+ * Settings over the grid, as the settings of Scoro UI: the sections on a panel to the left, their frosted groups to the
+ * right — rereading the catalog, the folders for videos and for pictures, the app updates, and, after a long press on
+ * the heading, the address of the catalog.
  */
 final class Settings {
     interface Listener {
@@ -39,28 +42,47 @@ final class Settings {
         void onClose();
     }
 
-    /** The folder of one type: the path, "default", "save" and whether the app writes there itself. */
+    /** The folder of one type: the path, "default", "save", and whether Scoro UI sees it and the app writes there. */
     private final class FolderBox {
         final Catalog.Type type;
         final EditText field;
+        final TextView seen;
+        final TextView access;
         final TextView note;
 
-        FolderBox(LinearLayout into, Catalog.Type type, String title) {
+        FolderBox(LinearLayout into, Catalog.Type type) {
             this.type = type;
-            into.addView(section(title));
             field = field(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
             field.setOnEditorActionListener((v, action, event) -> {
                 save();
                 return true;
             });
-            into.addView(field, fieldLp());
-            into.addView(row(Ui.button(c, "По умолчанию", false), v -> {
+            LinearLayout row = new LinearLayout(c);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(field, new LinearLayout.LayoutParams(0, Ui.dp(c, Ui.HEIGHT), 1f));
+            TextView byDefault = Ui.button(c, "По умолчанию", Ui.Kind.GLASS);
+            byDefault.setOnClickListener(v -> {
                 field.setText(Prefs.defaultFolder(type));
                 save();
-            }, Ui.button(c, "Сохранить", true), v -> save()));
-            note = Ui.text(c, "", 18, Ui.MUTED);
-            note.setPadding(0, Ui.dp(c, 10), 0, 0);
-            into.addView(note);
+            });
+            row.addView(byDefault, beside(ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView saveButton = Ui.button(c, "Сохранить", Ui.Kind.PRIMARY);
+            saveButton.setOnClickListener(v -> save());
+            row.addView(saveButton, beside(ViewGroup.LayoutParams.WRAP_CONTENT));
+            into.addView(row, gap(12));
+            LinearLayout pills = new LinearLayout(c);
+            pills.setOrientation(LinearLayout.HORIZONTAL);
+            seen = Ui.pill(c);
+            pills.addView(seen);
+            access = Ui.pill(c);
+            LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            al.leftMargin = Ui.dp(c, 8);
+            pills.addView(access, al);
+            into.addView(pills, gap(12));
+            note = Ui.text(c, "", 14, Ui.colors.dim);
+            into.addView(note, gap(8));
         }
 
         void show() {
@@ -78,8 +100,9 @@ final class Settings {
                 path = path.substring(0, path.length() - 1);
             }
             if (!path.startsWith("/") || path.contains("\n") || path.contains("/../") || path.endsWith("/..")) {
-                note.setTextColor(Ui.WARN);
+                note.setTextColor(Ui.colors.warn);
                 note.setText("Нужен полный путь, например " + Prefs.defaultFolder(type));
+                note.setVisibility(View.VISIBLE);
                 return;
             }
             hideKeyboard();
@@ -91,20 +114,35 @@ final class Settings {
             check();
         }
 
-        /** Says whether the app writes into the folder itself or through root. */
+        /** Says whether Scoro UI lists the folder and whether the app writes into it itself or through root. */
         void check() {
             String path = Prefs.folder(c, type);
-            note.setTextColor(Ui.MUTED);
+            seen.setVisibility(View.GONE);
+            access.setVisibility(View.GONE);
+            note.setTextColor(Ui.colors.dim);
             note.setText("Проверяем папку…");
+            note.setVisibility(View.VISIBLE);
             CHECK.execute(() -> {
                 boolean direct = new Folder(path).writable();
+                boolean listed = Scoro.lists(path, type);
                 main.post(() -> {
                     if (!path.equals(Prefs.folder(c, type))) {
                         return;
                     }
-                    note.setTextColor(direct ? Ui.GOOD : Ui.WARN);
-                    note.setText(direct ? "Папка доступна приложению: " + what() + " пишутся в неё напрямую"
-                            : "Приложению папка недоступна: " + what() + " будут копироваться в неё через root (su)");
+                    if (listed) {
+                        Ui.setPill(c, seen, "Scoro UI видит эту папку", Ui.colors.accent, R.drawable.ic_scoro);
+                    } else {
+                        Ui.setPill(c, seen, "Scoro UI эту папку не видит", Ui.colors.warn, 0);
+                    }
+                    Ui.setPill(c, access, direct ? what() + " пишутся напрямую" : what() + " пишутся через root (su)",
+                            direct ? Ui.colors.good : Ui.colors.warn, direct ? R.drawable.ic_check : 0);
+                    seen.setVisibility(View.VISIBLE);
+                    access.setVisibility(View.VISIBLE);
+                    note.setTextColor(Ui.colors.dim);
+                    note.setText("Scoro UI берёт " + what() + " из "
+                            + (type == Catalog.Type.VIDEO ? Scoro.VIDEO_DIR : Scoro.DIR) + " и её подпапок"
+                            + (type == Catalog.Type.VIDEO ? "" : ", кроме video"));
+                    note.setVisibility(listed ? View.GONE : View.VISIBLE);
                 });
             });
         }
@@ -117,6 +155,10 @@ final class Settings {
     private final Handler main = new Handler(Looper.getMainLooper());
     final FrameLayout root;
     private final ScrollView scroll;
+    private final LinearLayout pane;
+    /** The sections in the left panel and their groups in the right one, in the same order. */
+    private final List<TextView> navItems = new ArrayList<>();
+    private final List<View> groups = new ArrayList<>();
     private final TextView catalogText;
     private final TextView reload;
     private final FolderBox videos;
@@ -131,82 +173,157 @@ final class Settings {
         this.c = c;
         this.listener = listener;
         root = new FrameLayout(c);
-        root.setBackgroundColor(Ui.BG);
         root.setClickable(true);
         root.setVisibility(View.GONE);
 
-        scroll = new ScrollView(c);
-        LinearLayout col = new LinearLayout(c);
-        col.setOrientation(LinearLayout.VERTICAL);
-        int pad = Ui.dp(c, 24);
-        col.setPadding(Ui.dp(c, 48), pad, Ui.dp(c, 48), pad);
-        scroll.addView(col);
-        root.addView(scroll, new FrameLayout.LayoutParams(Ui.dp(c, 1200), ViewGroup.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER_HORIZONTAL));
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        int gap = Ui.dp(c, 16);
+        row.setPadding(gap, gap, gap, gap);
+        root.addView(row, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout top = new LinearLayout(c);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout nav = new LinearLayout(c);
+        nav.setOrientation(LinearLayout.VERTICAL);
+        nav.setBackground(Ui.panel(c));
+        int pad = Ui.dp(c, 14);
+        nav.setPadding(pad, pad, pad, pad);
+        row.addView(nav, new LinearLayout.LayoutParams(Ui.dp(c, 330), ViewGroup.LayoutParams.MATCH_PARENT));
         TextView heading = Ui.heading(c, "Настройки");
-        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
-        top.addView(heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView close = Ui.button(c, "Закрыть", false);
-        close.setOnClickListener(v -> listener.onClose());
-        top.addView(close, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(c, 64)));
-        col.addView(top);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setCompoundDrawablesWithIntrinsicBounds(Ui.icon(c, R.drawable.ic_back, Ui.colors.text), null, null,
+                null);
+        heading.setCompoundDrawablePadding(Ui.dp(c, 10));
+        heading.setPadding(Ui.dp(c, 6), 0, Ui.dp(c, 6), 0);
+        heading.setBackground(Ui.pressable(Ui.round(c, Color.TRANSPARENT, Ui.CONTROL),
+                Ui.round(c, Ui.colors.placeholder, Ui.CONTROL)));
+        heading.setContentDescription("Закрыть настройки");
+        heading.setOnClickListener(v -> listener.onClose());
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                Ui.dp(c, Ui.HEIGHT));
+        hl.bottomMargin = Ui.dp(c, 8);
+        nav.addView(heading, hl);
 
-        col.addView(section("Каталог"));
-        catalogText = Ui.text(c, "", 18, Ui.MUTED);
-        catalogText.setPadding(0, 0, 0, Ui.dp(c, 12));
-        col.addView(catalogText);
-        reload = Ui.button(c, "Обновить каталог", false);
+        scroll = new ScrollView(c);
+        scroll.setVerticalScrollBarEnabled(false);
+        pane = new LinearLayout(c);
+        pane.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(pane);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        sl.leftMargin = gap;
+        row.addView(scroll, sl);
+        scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> markSection());
+
+        LinearLayout catalogGroup = group("Каталог", nav);
+        catalogText = Ui.text(c, "", 16, Ui.colors.dim);
+        catalogGroup.addView(catalogText, gap(4));
+        reload = Ui.button(c, "Обновить каталог", Ui.Kind.GLASS);
         reload.setOnClickListener(v -> listener.onReloadCatalog());
-        col.addView(reload, new LinearLayout.LayoutParams(Ui.dp(c, 280), Ui.dp(c, 64)));
-
-        LinearLayout urlSlot = new LinearLayout(c);
-        urlSlot.setOrientation(LinearLayout.VERTICAL);
-        col.addView(urlSlot);
-
-        videos = new FolderBox(col, Catalog.Type.VIDEO, "Папка для роликов");
-        images = new FolderBox(col, Catalog.Type.IMAGE, "Папка для картинок");
-
-        col.addView(section("Обновление приложения"));
-        updateText = Ui.text(c, "", 18, Ui.MUTED);
-        updateText.setPadding(0, 0, 0, Ui.dp(c, 12));
-        col.addView(updateText);
-        TextView check = Ui.button(c, "Проверить", false);
-        installButton = Ui.button(c, "Установить", true);
-        col.addView(row(check, v -> Updater.runAsync(c, Updater.Mode.CHECK),
-                installButton, v -> Updater.runAsync(c, Updater.Mode.INSTALL)));
-
+        catalogGroup.addView(reload, gapWrap(14));
         urlBox = new LinearLayout(c);
         urlBox.setOrientation(LinearLayout.VERTICAL);
         urlBox.setVisibility(View.GONE);
-        urlBox.addView(section("Адрес каталога"));
+        urlBox.addView(Ui.medium(c, "Адрес каталога", 16, Ui.colors.text), gap(20));
         url = field(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         url.setOnEditorActionListener((v, action, event) -> {
             saveUrl();
             return true;
         });
-        urlBox.addView(url, fieldLp());
-        urlBox.addView(row(Ui.button(c, "По умолчанию", false), v -> {
+        LinearLayout urlRow = new LinearLayout(c);
+        urlRow.setOrientation(LinearLayout.HORIZONTAL);
+        urlRow.addView(url, new LinearLayout.LayoutParams(0, Ui.dp(c, Ui.HEIGHT), 1f));
+        TextView urlDefault = Ui.button(c, "По умолчанию", Ui.Kind.GLASS);
+        urlDefault.setOnClickListener(v -> {
             url.setText(Prefs.DEFAULT_CATALOG);
             saveUrl();
-        }, Ui.button(c, "Сохранить", true), v -> saveUrl()));
-        urlNote = Ui.text(c, "Пути файлов, постеров, app/latest.json и api/ считаются от этого адреса.", 18, Ui.MUTED);
-        urlNote.setPadding(0, Ui.dp(c, 10), 0, 0);
-        urlBox.addView(urlNote);
-        urlSlot.addView(urlBox);
+        });
+        urlRow.addView(urlDefault, beside(ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView urlSave = Ui.button(c, "Сохранить", Ui.Kind.PRIMARY);
+        urlSave.setOnClickListener(v -> saveUrl());
+        urlRow.addView(urlSave, beside(ViewGroup.LayoutParams.WRAP_CONTENT));
+        urlBox.addView(urlRow, gap(10));
+        urlNote = Ui.text(c, "Пути файлов, постеров, app/latest.json и api/ считаются от этого адреса.", 14,
+                Ui.colors.dim);
+        urlBox.addView(urlNote, gap(8));
+        catalogGroup.addView(urlBox);
+
+        LinearLayout folders = group("Папки", nav);
+        folders.addView(Ui.medium(c, "Папка для роликов", 16, Ui.colors.text), gap(4));
+        videos = new FolderBox(folders, Catalog.Type.VIDEO);
+        folders.addView(Ui.medium(c, "Папка для картинок", 16, Ui.colors.text), gap(22));
+        images = new FolderBox(folders, Catalog.Type.IMAGE);
+
+        LinearLayout updates = group("Обновление приложения", nav);
+        updateText = Ui.text(c, "", 16, Ui.colors.dim);
+        updateText.setLineSpacing(0, 1.2f);
+        updates.addView(updateText, gap(4));
+        LinearLayout buttons = new LinearLayout(c);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        TextView check = Ui.button(c, "Проверить", Ui.Kind.GLASS);
+        check.setOnClickListener(v -> Updater.runAsync(c, Updater.Mode.CHECK));
+        buttons.addView(check, new LinearLayout.LayoutParams(Ui.dp(c, 220), Ui.dp(c, Ui.HEIGHT)));
+        installButton = Ui.button(c, "Установить", Ui.Kind.PRIMARY);
+        installButton.setOnClickListener(v -> Updater.runAsync(c, Updater.Mode.INSTALL));
+        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(c, 220), Ui.dp(c, Ui.HEIGHT));
+        il.leftMargin = Ui.dp(c, 12);
+        buttons.addView(installButton, il);
+        updates.addView(buttons, gap(14));
+
         heading.setOnLongClickListener(v -> {
             urlBox.setVisibility(urlBox.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
             return true;
         });
+        markSection();
     }
 
-    private TextView section(String s) {
-        TextView t = Ui.heading(c, s);
-        t.setPadding(0, Ui.dp(c, 28), 0, Ui.dp(c, 12));
-        return t;
+    /** A frosted group of the right panel, and its section in the left one: a tap scrolls to the group. */
+    private LinearLayout group(String title, LinearLayout nav) {
+        LinearLayout g = new LinearLayout(c);
+        g.setOrientation(LinearLayout.VERTICAL);
+        g.setBackground(Ui.panel(c));
+        g.setPadding(Ui.dp(c, 20), Ui.dp(c, 18), Ui.dp(c, 20), Ui.dp(c, 20));
+        g.addView(Ui.medium(c, title, 18, Ui.colors.text));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Ui.dp(c, 14);
+        pane.addView(g, lp);
+        groups.add(g);
+
+        TextView item = Ui.text(c, title, 16, Ui.colors.dim);
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), 0);
+        item.setOnClickListener(v -> scroll.smoothScrollTo(0, g.getTop()));
+        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                Ui.dp(c, Ui.HEIGHT));
+        il.bottomMargin = Ui.dp(c, 6);
+        nav.addView(item, il);
+        navItems.add(item);
+        return g;
+    }
+
+    /** Lights the section of the group at the top of the right panel; the last one when scrolled to the end. */
+    private void markSection() {
+        int y = scroll.getScrollY();
+        boolean laid = pane.getHeight() > 0;
+        boolean end = laid && y + scroll.getHeight() >= pane.getHeight() - 1;
+        int on = 0;
+        for (int i = 1; laid && i < groups.size(); i++) {
+            if (groups.get(i).getTop() <= y + Ui.dp(c, 24)) {
+                on = i;
+            }
+        }
+        if (end && y > 0) {
+            on = groups.size() - 1;
+        }
+        for (int i = 0; i < navItems.size(); i++) {
+            TextView t = navItems.get(i);
+            boolean lit = i == on;
+            t.setTextColor(lit ? Ui.colors.text : Ui.colors.dim);
+            Ui.setMedium(t, lit);
+            t.setBackground(lit ? Ui.round(c, Ui.alpha(Ui.colors.accent, 0.22f), Ui.CONTROL)
+                    : Ui.pressable(Ui.round(c, Color.TRANSPARENT, Ui.CONTROL),
+                            Ui.round(c, Ui.colors.placeholder, Ui.CONTROL)));
+        }
     }
 
     private EditText field(int type) {
@@ -214,31 +331,28 @@ final class Settings {
         e.setSingleLine(true);
         e.setInputType(type);
         e.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_FULLSCREEN);
-        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        e.setTextColor(Ui.TEXT);
-        e.setBackground(Ui.round(c, Ui.CARD, 10));
-        int pad = Ui.dp(c, 16);
-        e.setPadding(pad, 0, pad, 0);
+        Ui.field(c, e);
         return e;
     }
 
-    private LinearLayout.LayoutParams fieldLp() {
+    private LinearLayout.LayoutParams gap(int topDp) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                Ui.dp(c, 64));
-        lp.bottomMargin = Ui.dp(c, 12);
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(c, topDp);
         return lp;
     }
 
-    private LinearLayout row(TextView a, View.OnClickListener onA, TextView b, View.OnClickListener onB) {
-        LinearLayout r = new LinearLayout(c);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        a.setOnClickListener(onA);
-        b.setOnClickListener(onB);
-        LinearLayout.LayoutParams la = new LinearLayout.LayoutParams(Ui.dp(c, 280), Ui.dp(c, 64));
-        la.rightMargin = Ui.dp(c, 12);
-        r.addView(a, la);
-        r.addView(b, new LinearLayout.LayoutParams(Ui.dp(c, 280), Ui.dp(c, 64)));
-        return r;
+    private LinearLayout.LayoutParams gapWrap(int topDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                Ui.dp(c, Ui.HEIGHT));
+        lp.topMargin = Ui.dp(c, topDp);
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams beside(int width) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, Ui.dp(c, Ui.HEIGHT));
+        lp.leftMargin = Ui.dp(c, 12);
+        return lp;
     }
 
     boolean shown() {
@@ -253,6 +367,7 @@ final class Settings {
         urlBox.setVisibility(Prefs.catalogUrl(c).equals(Prefs.DEFAULT_CATALOG) ? View.GONE : View.VISIBLE);
         root.setVisibility(View.VISIBLE);
         refreshUpdates();
+        markSection();
     }
 
     /** What the screen has: {@code catalog} (null: none), whether it is being reread, the banner text. */
@@ -274,9 +389,8 @@ final class Settings {
             }
         }
         catalogText.setText(s);
-        catalogText.setTextColor(!loading && !problem.isEmpty() ? Ui.WARN : Ui.MUTED);
-        reload.setEnabled(!loading);
-        reload.setAlpha(loading ? 0.4f : 1f);
+        catalogText.setTextColor(!loading && !problem.isEmpty() ? Ui.colors.warn : Ui.colors.dim);
+        Ui.setUsable(c, reload, !loading, Ui.Kind.GLASS);
     }
 
     void hide() {
@@ -294,12 +408,12 @@ final class Settings {
     private void saveUrl() {
         String u = url.getText().toString().trim();
         if (!Urls.isHttp(u)) {
-            urlNote.setTextColor(Ui.WARN);
+            urlNote.setTextColor(Ui.colors.warn);
             urlNote.setText("Нужен адрес http(s)://…/catalog.json");
             return;
         }
         hideKeyboard();
-        urlNote.setTextColor(Ui.MUTED);
+        urlNote.setTextColor(Ui.colors.dim);
         urlNote.setText("Сохранено. Пути файлов, постеров, app/latest.json и api/ считаются от этого адреса.");
         if (!u.equals(Prefs.catalogUrl(c))) {
             Prefs.setCatalogUrl(c, u);
@@ -336,9 +450,7 @@ final class Settings {
             s.append("\n").append(err);
         }
         updateText.setText(s);
-        updateText.setTextColor(phase == Updater.Phase.IDLE && !err.isEmpty() ? Ui.WARN : Ui.MUTED);
-        boolean can = available != null && phase == Updater.Phase.IDLE;
-        installButton.setEnabled(can);
-        installButton.setAlpha(can ? 1f : 0.4f);
+        updateText.setTextColor(phase == Updater.Phase.IDLE && !err.isEmpty() ? Ui.colors.warn : Ui.colors.dim);
+        Ui.setUsable(c, installButton, available != null && phase == Updater.Phase.IDLE, Ui.Kind.PRIMARY);
     }
 }
