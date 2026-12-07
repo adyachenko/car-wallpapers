@@ -409,12 +409,13 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.upload("a.png", "image/png")[0], 201)
 
     def test_image_sizes_of_real_files(self):
-        sizes = {n: api.image_sizes(self.media / n, d) for n, d in
+        # sets: depending on its version libwebp writes an extended file, whose VP8X canvas repeats the frame size
+        sizes = {n: set(api.image_sizes(self.media / n, d)) for n, d in
                  (("a.png", "png_pipe"), ("b.jpg", "jpeg_pipe"), ("c.webp", "webp_pipe"))}
-        self.assertEqual(sizes, {"a.png": [(400, 300)], "b.jpg": [(640, 480)], "c.webp": [(500, 250)]})
+        self.assertEqual(sizes, {"a.png": {(400, 300)}, "b.jpg": {(640, 480)}, "c.webp": {(500, 250)}})
         ff("-f", "lavfi", "-i", "testsrc=size=333x111", "-frames:v", "1", "-c:v", "libwebp", "-lossless", "1",
            str(self.dir / "l.webp"))
-        self.assertEqual(api.image_sizes(self.dir / "l.webp", "webp_pipe"), [(333, 111)])
+        self.assertEqual(set(api.image_sizes(self.dir / "l.webp", "webp_pipe")), {(333, 111)})
 
     @unittest.skipUnless(shutil.which("prlimit"), "prlimit (util-linux) caps the address space on Linux only")
     def test_decoder_out_of_memory_is_a_refusal(self):
