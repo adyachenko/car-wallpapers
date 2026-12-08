@@ -6,10 +6,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 . ./sdk.sh
+. ./site.sh
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
+write_site "$OUT/gen" optional
 
 P=src/io/github/adyachenko/wallpapers
 javac -Xlint:all,-options -Werror -source 8 -target 8 -cp "$JAR" -encoding UTF-8 -d "$OUT" \
-    $P/{Json,Urls,Catalog,UpdateManifest,Hashes,Local,Root,Api,Media,Net,Scoro,Blur,Prefs,Folder}.java test/io/github/adyachenko/wallpapers/Checks.java
+    $P/{Json,Urls,Catalog,UpdateManifest,Hashes,Local,Root,Api,Media,Net,Scoro,Blur,Prefs,Folder}.java "$OUT/gen/io/github/adyachenko/wallpapers/Site.java" \
+    test/io/github/adyachenko/wallpapers/Checks.java
 java -cp "$OUT:$JAR" io.github.adyachenko.wallpapers.Checks test/fixtures

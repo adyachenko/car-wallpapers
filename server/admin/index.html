@@ -73,7 +73,8 @@
   <h1>Модерация обоев</h1>
   <span class="sub" id="sub"></span>
   <button class="btn ghost" id="refresh">Обновить</button>
-  <a href="https://wallpapers.example/" target="_blank" rel="noopener">Каталог</a>
+  <a id="catalog" target="_blank" rel="noopener">Каталог</a>
+  <script>document.getElementById('catalog').href = 'http://' + location.hostname + '/';</script>
 </header>
 <main>
   <h2>Загрузить в каталог</h2>

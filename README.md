@@ -4,7 +4,7 @@
 скачивает выбранные заставки в папки, которые видит Scoro UI (лаунчер прошивки Lunaris), ставит их фоном и
 отправляет свои заставки на проверку.
 
-- Каталог: https://wallpapers.example/ — страница с фильтром по тегам, типом и сортировкой, `catalog.json`
+- Каталог: сайт в LXC 131 — страница с фильтром по тегам, типом и сортировкой, `catalog.json`
   для приложения. Формат — [docs/CATALOG.md](docs/CATALOG.md), API — [docs/API.md](docs/API.md).
 - Приложение: [docs/APP.md](docs/APP.md), код в `app/`.
 - Модерация: http://192.168.3.33:8080/ — только из домашней сети, пользователь `admin`.
@@ -25,7 +25,7 @@
 | CI | `.github/workflows/test.yml` |
 | Выпуск APK | `tools/release.py` |
 | Сервер | LXC 131 `wallpapers` на Proxmox, `192.168.3.33`, Debian 13, в бэкап-джобе `backup-2e177eaa-0cd3` |
-| Внешний адрес | NPM proxy host 22 `wallpapers.example` → `http://192.168.3.33:80`, сертификат 23 Let's Encrypt, Force SSL, HTTP/2 (`server/npm_host.py`) |
+| Внешний адрес | NPM proxy host 22 (домен — из `~/.config/car-wallpapers/site`) → `http://192.168.3.33:80`, сертификат 23 Let's Encrypt, Force SSL, HTTP/2 (`server/npm_host.py`) |
 
 Файлы на сервере:
 

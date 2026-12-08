@@ -72,7 +72,9 @@ Android-приложение для магнитолы Geely Okavango (Android 9
 
 ## Каталог
 
-Адрес по умолчанию `https://wallpapers.example/catalog.json`, формат — [CATALOG.md](CATALOG.md) (format 3).
+Адрес по умолчанию — `<сайт>/catalog.json`: сайт `app/build.sh` берёт из `WALLPAPERS_SITE` или
+`~/.config/car-wallpapers/site` (в репозитории адреса нет; сборка `--dev-key` без него подставляет
+`https://wallpapers.invalid`), формат — [CATALOG.md](CATALOG.md) (format 3).
 Пути файлов, постеров, `app/latest.json` и `api/` считаются от адреса `catalog.json`.
 
 - Загрузка — `HttpURLConnection`, таймауты 10 с на соединение и 20 с на чтение, ответ не больше 4 МБ.

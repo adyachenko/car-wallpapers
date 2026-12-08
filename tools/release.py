@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publishes the release APK of the Wallpapers app to LXC 131 (https://wallpapers.example/app/).
+"""Publishes the release APK of the Wallpapers app to LXC 131 (<site>/app/, the address: site()).
 
     tools/release.py --notes "что нового" [--dry-run]
 
@@ -12,6 +12,7 @@ Nothing else on the server is touched: the site and the service come from server
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -23,9 +24,20 @@ import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "release"
-SITE = "https://wallpapers.example"
 CT = 131
 WWW = "/var/www/wallpapers"
+
+
+def site():
+    """The public address of the catalog, https://host: WALLPAPERS_SITE or ~/.config/car-wallpapers/site (not kept in
+    the repository)."""
+    s = os.environ.get("WALLPAPERS_SITE", "")
+    f = pathlib.Path.home() / ".config/car-wallpapers/site"
+    if not s and f.is_file():
+        s = f.read_text().strip()
+    if not s:
+        sys.exit(f"no catalog address: set WALLPAPERS_SITE or write it to {f}")
+    return s.rstrip("/")
 
 
 def die(msg):
@@ -48,7 +60,7 @@ def fetch(url):
 
 def published_code():
     try:
-        return json.loads(fetch(f"{SITE}/app/latest.json")).get("versionCode", 0)
+        return json.loads(fetch(f"{site()}/app/latest.json")).get("versionCode", 0)
     except (OSError, ValueError):
         return 0
 
@@ -89,13 +101,13 @@ def upload():
 
 def check(latest):
     deadline = time.time() + 30
-    while json.loads(fetch(f"{SITE}/app/latest.json")) != latest:
+    while json.loads(fetch(f"{site()}/app/latest.json")) != latest:
         if time.time() > deadline:
             die("https app/latest.json differs from the built one")
         time.sleep(2)
-    if hashlib.sha256(fetch(f"{SITE}/app/{latest['url']}")).hexdigest() != latest["sha256"]:
+    if hashlib.sha256(fetch(f"{site()}/app/{latest['url']}")).hexdigest() != latest["sha256"]:
         die(f"https app/{latest['url']} differs from the built one")
-    print(f"published {latest['versionName']}: {SITE}/app/{latest['url']}")
+    print(f"published {latest['versionName']}: {site()}/app/{latest['url']}")
 
 
 def main():

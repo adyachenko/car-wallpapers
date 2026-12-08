@@ -1,6 +1,6 @@
 # Формат каталога
 
-Каталог — `https://wallpapers.example/` (LXC 131): nginx отдаёт файлы, сервис `wallpapers-api` хранит
+Каталог — сайт в LXC 131 (адрес — в `~/.config/car-wallpapers/site`, в репозитории его нет): nginx отдаёт файлы, сервис `wallpapers-api` хранит
 заставки и словарь тегов, принимает загрузки и скачивания ([API.md](API.md)) и собирает `catalog.json`. Все пути в
 `catalog.json` относительные, от адреса самого `catalog.json`.
 

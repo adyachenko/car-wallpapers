@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""wallpapers-api: uploads, download counts and catalog.json for https://wallpapers.example/.
+"""wallpapers-api: uploads, download counts and catalog.json of the wallpaper catalog site.
 
 Two HTTP listeners in one process, both behind nginx in LXC 131:
   public  127.0.0.1:8090  POST /api/downloads, POST /api/uploads, GET /api/uploads; anything else is 404

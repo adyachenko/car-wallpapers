@@ -5,7 +5,7 @@ import android.content.SharedPreferences;
 
 /** Settings and the state of the update check. */
 final class Prefs {
-    static final String DEFAULT_CATALOG = "https://wallpapers.example/catalog.json";
+    static final String DEFAULT_CATALOG = Site.URL + "/catalog.json";
     /** Folders Scoro UI lists (see {@link Scoro}). */
     static final String DEFAULT_VIDEO_FOLDER = Scoro.VIDEO_DIR + "/Wallpapers";
     static final String DEFAULT_IMAGE_FOLDER = Scoro.DIR + "/Wallpapers";

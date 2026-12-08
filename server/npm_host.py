@@ -1,17 +1,34 @@
 """NPM proxy host for the wallpaper catalog.
 
+The domain: the host of WALLPAPERS_SITE or ~/.config/car-wallpapers/site (not kept in the repository).
 Auth: env NPM_TOKEN (a JWT, see npm_token.sh) or NPM_USER/NPM_PASS (Vaultwarden `nginx.local`).
 usage: NPM_TOKEN=$(server/npm_token.sh) python3 server/npm_host.py inspect | create
 """
 import json
 import os
+import pathlib
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 BASE = "http://192.168.2.185:81/api"
-DOMAIN = "wallpapers.example"
 UPSTREAM = "192.168.3.33"
+
+
+def site():
+    """The public address of the catalog, https://host: WALLPAPERS_SITE or ~/.config/car-wallpapers/site (not kept in
+    the repository)."""
+    s = os.environ.get("WALLPAPERS_SITE", "")
+    f = pathlib.Path.home() / ".config/car-wallpapers/site"
+    if not s and f.is_file():
+        s = f.read_text().strip()
+    if not s:
+        sys.exit(f"no catalog address: set WALLPAPERS_SITE or write it to {f}")
+    return s.rstrip("/")
+
+
+DOMAIN = urllib.parse.urlparse(site()).hostname
 
 
 def call(method, path, body=None, tok=None):

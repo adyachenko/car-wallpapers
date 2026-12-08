@@ -5,7 +5,8 @@
 #                         update an installed release copy)
 # The release key: WALLPAPERS_KEYSTORE (default ~/.config/car-wallpapers/release.keystore, alias wallpapers), its
 # password from WALLPAPERS_KEYSTORE_PASS or the macOS keychain item car-wallpapers-release-keystore; the signed APK
-# must carry the certificate RELEASE_CERT. versionCode and versionName come from AndroidManifest.xml. The SDK and the
+# must carry the certificate RELEASE_CERT. versionCode and versionName come from AndroidManifest.xml. The default
+# catalog address: site.sh (required for the release key, a placeholder is fine for --dev-key). The SDK and the
 # JDK: sdk.sh. build/ is recreated.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -20,10 +21,12 @@ esac
 # SHA-256 of the release signing certificate, as apksigner verify --print-certs shows it.
 RELEASE_CERT=1896123b728facb62e8271594a73e28228b06a671b4ea6b31dfbd7e5fcd971eb
 . ./sdk.sh
+. ./site.sh
 OUT=build
 
 rm -rf "$OUT"
 mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/res" "$OUT/gen"
+write_site "$OUT/gen" ${DEV:+optional}
 
 "$BT/aapt2" compile --dir res -o "$OUT/res/res.zip"
 "$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml "$OUT/res/res.zip" \
