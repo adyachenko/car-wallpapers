@@ -2,7 +2,7 @@
 # Runs inside LXC 131 as root: installs everything of the repository the server needs. $1 is the repository root
 # (a commit tarball unpacked by server/autodeploy.py, or the subset server/deploy.sh sends). Repeatable.
 #
-#   /opt/wallpapers-api/        wallpapers-api and the moderation page
+#   /opt/wallpapers-api/        wallpapers-api and the moderation page (with web/crop.js)
 #   /opt/wallpapers-deploy/     autodeploy.py (wallpapers-deploy.service, .timer; the timer is never enabled here)
 #   /var/www/wallpapers/site/   the catalog page (web/)
 #   /etc/nginx, /etc/systemd/system, /etc/nftables.d
@@ -20,7 +20,9 @@ command -v htpasswd >/dev/null || { echo "apache2-utils (htpasswd) is missing" >
 python3 -I -c 'import sys
 for f in sys.argv[1:]:
     compile(open(f, "rb").read(), f, "exec")' "$src/api/wallpapers_api.py" "$src/autodeploy.py"
-[ -f "$root/web/index.html" ] || { echo "web/index.html is missing" >&2; exit 1; }
+for f in web/index.html web/crop.js; do
+    [ -f "$root/$f" ] || { echo "$f is missing" >&2; exit 1; }
+done
 
 # nginx first: a config it refuses leaves the previous one in place and nothing else changed
 site=/etc/nginx/sites-available/wallpapers
@@ -50,6 +52,7 @@ install -d -m 755 /opt/wallpapers-api /opt/wallpapers-api/admin /opt/wallpapers-
     /var/www/wallpapers/site
 install -m 644 "$src/api/wallpapers_api.py" /opt/wallpapers-api/wallpapers_api.py
 install -m 644 "$src/admin/index.html" /opt/wallpapers-api/admin/index.html
+install -m 644 "$root/web/crop.js" /opt/wallpapers-api/admin/crop.js
 install -m 644 "$src/autodeploy.py" /opt/wallpapers-deploy/autodeploy.py
 for f in "$root"/web/*; do
     [ -f "$f" ] || continue

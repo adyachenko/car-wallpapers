@@ -63,12 +63,32 @@
          font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
   .btn.ghost { background: none; color: var(--text); border: 1px solid var(--line); }
   .err { color: #ff8f8f; padding: 28px; }
+  header .up-open { margin-left: auto; align-self: center; }
+  #up { width: min(760px, 94vw); }
+  .field { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 4px; }
+  #up input[type=text] { width: 100%; background: #0d1426; color: var(--text); border: 1px solid var(--line);
+                         border-radius: 8px; padding: 8px 10px; font: inherit; }
+  #up input[type=file] { color: var(--muted); font: inherit; font-size: 13px; }
+  #up-prev { margin-top: 12px; }
+  #up-prev .wpc-box { --wpc-max-h: 300px; }
+  #up-prev .row { margin-top: 8px; }
+  .up-group { align-items: center; margin-top: 6px; }
+  .up-g { font-size: 12px; color: var(--muted); min-width: 64px; }
+  .up-msg { margin-top: 10px; font-size: 14px; color: #8fe3a8; min-height: 1.4em; }
+  .up-msg.bad { color: #ff8f8f; }
+  #up h3 { margin: 18px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); font-weight: 600; }
+  .up-row { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .up-s { font-size: 12px; border-radius: 5px; padding: 0 7px; background: var(--chip); }
+  .up-s.approved { background: #1f3b2a; color: #8fe3a8; }
+  .up-s.rejected, .up-s.failed { background: #45202a; color: #ff8f8f; }
+  .up-s.processing { background: #3b3214; color: var(--accent); }
 </style>
 </head>
 <body>
 <header>
   <h1>Обои для магнитолы</h1>
   <span class="sub" id="sub"></span>
+  <button class="btn ghost up-open" id="up-open">Загрузить свою</button>
 </header>
 <div class="layout">
   <aside id="filters"></aside>
@@ -93,6 +113,27 @@
     </div>
   </div>
 </dialog>
+<dialog id="up">
+  <div class="body">
+    <h2>Своя заставка</h2>
+    <p>Ролик mp4 или mov до 50 МБ и 60 секунд или картинка jpeg, png, webp до 15 МБ. Экран магнитолы — 1920×720:
+      если у файла другие пропорции, выберете, какую часть оставить. В каталоге заставка появится после проверки.</p>
+    <input type="file" id="up-file" accept="video/mp4,video/quicktime,image/jpeg,image/png,image/webp">
+    <div id="up-prev"></div>
+    <label class="field" for="up-title">Название</label>
+    <input type="text" id="up-title" maxlength="60">
+    <span class="field">Теги — по желанию</span>
+    <div id="up-tags"></div>
+    <div class="row">
+      <button class="btn" id="up-send">Отправить на проверку</button>
+      <button class="btn ghost" id="up-close" style="margin-left:auto">Закрыть</button>
+    </div>
+    <div class="up-msg" id="up-msg"></div>
+    <h3 id="up-mine-h" hidden>Мои загрузки</h3>
+    <div id="up-mine"></div>
+  </div>
+</dialog>
+<script src="crop.js"></script>
 <script>
 (async () => {
   const $ = (id) => document.getElementById(id);
@@ -242,6 +283,118 @@
   $('dlg-close').onclick = () => $('dlg').close();
   $('dlg').addEventListener('close', () => { $('dlg-media').replaceChildren(); current = null; });
   $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) $('dlg').close(); });
+
+  // ---------- own wallpaper: POST /api/uploads (docs/API.md) ----------
+  const LIMIT_MB = {video: 50, image: 15};
+  const TYPES = ['video/mp4', 'video/quicktime', 'image/jpeg', 'image/png', 'image/webp'];
+  const STATUS = {pending: 'ждёт проверки', processing: 'одобрена, обрабатывается', approved: 'в каталоге',
+                  rejected: 'отклонена', failed: 'не удалось обработать'};
+  const up = {file: null, info: null, tags: new Set(), busy: false};
+
+  function upMsg(text, bad) { const m = $('up-msg'); m.textContent = text || ''; m.className = 'up-msg' + (bad ? ' bad' : ''); }
+
+  function upForget() {
+    if (up.info && up.info.url) URL.revokeObjectURL(up.info.url);
+    up.file = null; up.info = null; $('up-file').value = '';
+  }
+
+  function upPreview() {
+    const box = $('up-prev'); box.replaceChildren();
+    const i = up.info;
+    if (!up.file) return;
+    if (!i.shown) { box.append(el('span', 'sub', 'Браузер не может показать этот файл: на сервере он обрежется по центру.')); return; }
+    const frame = i.crop || (WallpaperCrop.needed(i.width, i.height) ? WallpaperCrop.centre(i.width, i.height) : null);
+    box.append(WallpaperCrop.framed(WallpaperCrop.media(i.type, i.url), frame, i.width, i.height));
+    const line = el('div', 'row');
+    line.append(el('span', 'sub', `${i.width}×${i.height}` + (i.crop ? ` · в рамке ${i.crop[2]}×${i.crop[3]}` : '')));
+    if (i.crop) {
+      const again = el('button', 'btn ghost', 'Изменить рамку');
+      again.onclick = async () => { const c = await WallpaperCrop.adjust(i, i.crop); if (c) { i.crop = c; upPreview(); } };
+      line.append(again);
+    }
+    box.append(line);
+  }
+
+  function upTags() {
+    const box = $('up-tags'); box.replaceChildren();
+    for (const g of cat.tagGroups) {
+      const tags = cat.tags.filter(t => t.group === g.id);
+      if (!tags.length) continue;
+      const line = el('div', 'chips up-group');
+      line.append(el('span', 'up-g', g.title));
+      for (const t of tags) {
+        const c = el('button', 'chip' + (up.tags.has(t.id) ? ' on' : ''), t.title);
+        c.onclick = () => { up.tags.has(t.id) ? up.tags.delete(t.id) : up.tags.add(t.id); c.classList.toggle('on'); };
+        line.append(c);
+      }
+      box.append(line);
+    }
+  }
+
+  async function upMine() {
+    let j;
+    try {
+      const r = await fetch('api/uploads?client=' + clientId(), {cache: 'no-cache'});
+      if (!r.ok) return;
+      j = await r.json();
+    } catch (e) { return; }
+    const box = $('up-mine'); box.replaceChildren();
+    $('up-mine-h').hidden = !j.uploads.length;
+    for (const u of j.uploads) {
+      const row = el('div', 'up-row');
+      row.append(el('span', '', u.title), el('span', 'up-s ' + u.status, STATUS[u.status] || u.status));
+      if (u.status === 'rejected' && u.reason) row.append(el('span', 'sub', u.reason));
+      box.append(row);
+    }
+  }
+
+  $('up-file').onchange = async () => {
+    const f = $('up-file').files[0];
+    if (up.info && up.info.url) URL.revokeObjectURL(up.info.url);
+    up.file = null; up.info = null; upMsg(''); upPreview();
+    if (!f) return;
+    const kind = f.type.startsWith('video/') ? 'video' : 'image';
+    const refuse = (text) => { upForget(); upMsg(text, true); };
+    if (!TYPES.includes(f.type)) return refuse('Нужен ролик mp4 или mov или картинка jpeg, png, webp');
+    if (f.size > LIMIT_MB[kind] * 1048576) return refuse(`Файл больше ${LIMIT_MB[kind]} МБ`);
+    const info = await WallpaperCrop.pick(f);
+    if (info === undefined) { $('up-file').value = ''; return; }
+    if (info.duration > 60) { if (info.url) URL.revokeObjectURL(info.url); return refuse('Ролик длиннее 60 секунд'); }
+    up.file = f; up.info = info;
+    if (!$('up-title').value.trim()) $('up-title').value = f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').slice(0, 60);
+    upPreview();
+  };
+
+  $('up-send').onclick = () => {
+    if (up.busy) return;
+    if (!up.file) { upMsg('Выберите файл', true); return; }
+    const title = $('up-title').value.trim();
+    if (!title) { upMsg('Напишите название', true); return; }
+    const q = new URLSearchParams({client: clientId(), title, tags: [...up.tags].join(','), name: up.file.name});
+    if (up.info.crop) q.set('crop', up.info.crop.join(','));
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', 'api/uploads?' + q);
+    xhr.setRequestHeader('Content-Type', up.file.type);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) upMsg(`Отправлено ${Math.round(e.loaded * 100 / e.total)}%`); };
+    const finish = (text, bad) => { up.busy = false; $('up-send').disabled = false; upMsg(text, bad); };
+    xhr.onload = () => {
+      let j = null;
+      try { j = JSON.parse(xhr.responseText); } catch (e) { /* nginx answers limits in HTML */ }
+      if (xhr.status === 201) {
+        upForget(); upPreview(); $('up-title').value = ''; up.tags.clear(); upTags(); upMine();
+        finish('Отправлено на проверку. Когда её одобрят, заставка появится в каталоге.');
+      } else if (j && j.message) finish(j.message, true);
+      else if (xhr.status === 429) finish('Слишком часто, попробуйте через минуту', true);
+      else if (xhr.status === 413) finish('Файл слишком большой', true);
+      else finish(`Не получилось отправить (HTTP ${xhr.status})`, true);
+    };
+    xhr.onerror = () => finish('Не удалось отправить файл: нет связи с сервером', true);
+    up.busy = true; $('up-send').disabled = true; upMsg('Отправка…');
+    xhr.send(up.file);
+  };
+
+  $('up-open').onclick = () => { upTags(); upMine(); $('up').showModal(); };
+  $('up-close').onclick = () => $('up').close();
 
   function render() {
     const pool = ofKind();

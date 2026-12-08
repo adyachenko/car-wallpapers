@@ -87,6 +87,7 @@
   <div class="panel" id="tags"></div>
 </main>
 <div id="toast"></div>
+<script src="crop.js"></script>
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -152,12 +153,23 @@
     return box;
   }
 
+  // a pending upload with the part the server will keep: the author's frame or, for other proportions, the centre
+  function pendingPreview(u, frame) {
+    if (!frame) return preview(u.file, u.type, true);
+    const m = WallpaperCrop.media(u.type, u.file);
+    if (u.type === 'video') { m.autoplay = false; m.controls = true; m.preload = 'metadata'; }
+    return WallpaperCrop.framed(m, frame, u.width, u.height);
+  }
+
   function uploadCard(u) {
     const card = el('div', 'card');
     const left = el('div');
-    if (u.status === 'pending' && u.file) left.append(preview(u.file, u.type, true));
+    const frame = u.crop || (WallpaperCrop.needed(u.width, u.height) ? WallpaperCrop.centre(u.width, u.height) : null);
+    if (u.status === 'pending' && u.file) left.append(pendingPreview(u, frame));
     else left.append(el('div', 'preview'));
     const facts = [u.type === 'video' ? 'видео' : 'картинка', `${u.width}×${u.height}`];
+    if (u.crop) facts.push(`рамка автора ${u.crop[2]}×${u.crop[3]} с ${u.crop[0]},${u.crop[1]}`);
+    else if (frame) facts.push('рамка по центру');
     if (u.duration) facts.push(`${u.duration} с`);
     facts.push(mb(u.size), `файл «${u.name || '—'}»`, `загружено ${when(u.created)}`);
     if (u.client) facts.push(`адрес ${u.ip || '—'}`, `client ${u.client}`); else facts.push('загружено с модерации');
@@ -260,11 +272,12 @@
     const box = $('upload');
     const keep = form ? form.get() : {title: '', description: '', tags: []};
     const file = form ? form.file : null;
+    const info = form ? form.info : null;
     box.replaceChildren();
     const left = el('div'), right = el('div');
     const input = el('input'); input.type = 'file'; input.accept = 'video/mp4,video/quicktime,image/jpeg,image/png,image/webp';
-    const prev = el('div', 'preview');
-    left.append(input, prev, el('div', 'facts', 'Видео mp4/mov до 50 МБ и 60 с, кадр до 1920×1080; картинка jpeg/png/webp до 15 МБ. H.264 1920×720 и PNG/JPEG 1920×720 попадают в каталог без перекодирования.'));
+    const prev = el('div');
+    left.append(input, prev, el('div', 'facts', 'Видео mp4/mov до 50 МБ и 60 с, кадр до 1920×1080; картинка jpeg/png/webp до 15 МБ. Другие пропорции, чем 8:3, — окно с рамкой: что в ней, то и попадёт в каталог. H.264 1920×720 и PNG/JPEG 1920×720 попадают в каталог без перекодирования.'));
     const fieldsBox = el('div');
     const get = fields(fieldsBox, keep.title, keep.description, keep.tags);
     const row = el('div', 'row');
@@ -273,19 +286,36 @@
     row.append(go, progress);
     right.append(fieldsBox, row);
     box.append(left, right);
-    form = {get, file, key, busy: false};
-    const show = (f) => {
+    form = {get, file, info, key, busy: false};
+    const show = () => {
       prev.replaceChildren();
-      if (!f) return;
-      const url = URL.createObjectURL(f);
-      prev.append(preview(url, f.type.startsWith('video/') ? 'video' : 'image', false).firstChild);
+      const i = form.info;
+      if (!form.file) return;
+      if (!i.shown) { prev.append(el('div', 'facts', 'Браузер не может показать файл: сервер обрежет его по центру.')); return; }
+      const frame = i.crop || (WallpaperCrop.needed(i.width, i.height) ? WallpaperCrop.centre(i.width, i.height) : null);
+      prev.append(WallpaperCrop.framed(WallpaperCrop.media(i.type, i.url), frame, i.width, i.height));
+      if (i.crop) {
+        const again = el('button', 'btn ghost', 'Изменить рамку');
+        again.onclick = async () => { const c = await WallpaperCrop.adjust(i, i.crop); if (c) { i.crop = c; show(); } };
+        const r = el('div', 'row'); r.append(el('span', 'facts', `в рамке ${i.crop[2]}×${i.crop[3]} из ${i.width}×${i.height}`), again);
+        prev.append(r);
+      }
     };
-    show(file);
-    input.onchange = () => { form.file = input.files[0] || null; show(form.file); };
+    show();
+    input.onchange = async () => {
+      const f = input.files[0] || null;
+      if (form.info && form.info.url) URL.revokeObjectURL(form.info.url);
+      form.file = null; form.info = null; show();
+      if (!f) return;
+      const i = await WallpaperCrop.pick(f);
+      if (i === undefined) { input.value = ''; return; }
+      form.file = f; form.info = i; show();
+    };
     go.onclick = () => {
       if (!form.file) { toast('Выберите файл', 'bad'); return; }
       const v = get();
       const q = new URLSearchParams({title: v.title, description: v.description, tags: v.tags.join(','), name: form.file.name});
+      if (form.info.crop) q.set('crop', form.info.crop.join(','));
       const xhr = new XMLHttpRequest();
       xhr.open('POST', 'api/admin/uploads?' + q);
       xhr.setRequestHeader('Content-Type', form.file.type || 'application/octet-stream');
@@ -293,7 +323,10 @@
       const done = (text, kind) => { form.busy = false; go.disabled = false; progress.textContent = ''; toast(text, kind); };
       xhr.onload = () => {
         let j = null; try { j = JSON.parse(xhr.responseText); } catch (e) { /* not JSON: nginx */ }
-        if (xhr.status === 202) { form = null; done('Загружено, идёт обработка', 'ok'); load(); }
+        if (xhr.status === 202) {
+          if (form.info && form.info.url) URL.revokeObjectURL(form.info.url);
+          done('Загружено, идёт обработка', 'ok'); form = null; load();
+        }
         else done((j && j.message) || `HTTP ${xhr.status}`, 'bad');
       };
       xhr.onerror = () => done('Не удалось отправить файл', 'bad');

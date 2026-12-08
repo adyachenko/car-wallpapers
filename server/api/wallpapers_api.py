@@ -53,6 +53,8 @@ ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 CLIENT_RE = re.compile(r"^[0-9a-f-]{36}$")
 UPLOAD_ID_RE = re.compile(r"^up-[0-9a-f]{16}$")
 LENGTH_RE = re.compile(r"[0-9]{1,15}")
+CROP_RE = re.compile(r"^([0-9]{1,5}),([0-9]{1,5}),([0-9]{1,5}),([0-9]{1,5})$")
+MIN_CROP = (160, 60)
 CTRL_RE = re.compile(r"[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 
 # Content-Type -> (kind, forced demuxer, extension of the stored source)
@@ -333,6 +335,47 @@ def exif_orientation(payload):
     return None
 
 
+def jpeg_orientation(data):
+    """The EXIF Orientation of a JPEG from the segments before its first scan; 1 when there is none."""
+    pos, n = 2, len(data)
+    while data[:2] == b"\xff\xd8" and pos + 4 <= n and data[pos] == 0xFF:
+        marker = data[pos + 1]
+        if marker == 0xFF:  # fill byte
+            pos += 1
+            continue
+        if marker in (0xD9, 0xDA):
+            break
+        length = struct.unpack_from(">H", data, pos + 2)[0]
+        if length < 2:
+            break
+        if marker == 0xE1:
+            orientation = exif_orientation(data[pos + 4:pos + 2 + length])
+            if orientation is not None:
+                return orientation
+        pos += 2 + length
+    return 1
+
+
+def parse_crop(value, width, height):
+    """The crop query parameter "x,y,w,h": an 8:3 frame inside the displayed width x height frame, in its pixels.
+    None when there is none or it is the whole frame."""
+    if not value:
+        return None
+    m = CROP_RE.match(value)
+    if not m:
+        raise ApiError(400, "bad_request", "Рамка обрезки — crop=x,y,ширина,высота в пикселях")
+    x, y, w, h = map(int, m.groups())
+    if w < MIN_CROP[0] or h < MIN_CROP[1]:
+        raise ApiError(400, "bad_request", f"Рамка обрезки меньше {MIN_CROP[0]}×{MIN_CROP[1]}")
+    if abs(w * HEIGHT - h * WIDTH) > WIDTH:  # 8:3 within a pixel of the height
+        raise ApiError(400, "bad_request", f"Рамка обрезки должна быть 8:3, как экран {WIDTH}×{HEIGHT}")
+    if x + w > width or y + h > height:
+        raise ApiError(400, "bad_request", f"Рамка обрезки выходит за кадр {width}×{height}")
+    if (x, y, w, h) == (0, 0, width, height):
+        return None
+    return [x, y, w, h]
+
+
 def clean_jpeg(data):
     """The JPEG without COM and APPn segments other than JPEG_KEEP_APP, up to its first EOI; None when it is not
     one 8-bit Huffman-coded 1920x720 picture of one or three components without EXIF rotation."""
@@ -441,6 +484,7 @@ CREATE TABLE IF NOT EXISTS uploads (
     width INTEGER NOT NULL,
     height INTEGER NOT NULL,
     duration REAL,
+    crop TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL,
     reason TEXT NOT NULL DEFAULT '',
     error TEXT NOT NULL DEFAULT '',
@@ -498,6 +542,9 @@ class Store:
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA synchronous=NORMAL")
             self.db.executescript(SCHEMA)
+            # databases made before the crop frame
+            if "crop" not in {r["name"] for r in self.db.execute("PRAGMA table_info(uploads)")}:
+                self.db.execute("ALTER TABLE uploads ADD COLUMN crop TEXT NOT NULL DEFAULT ''")
 
     def all(self, sql, args=()):
         with self.lock:
@@ -601,7 +648,8 @@ class Media:
             info = {"codec": s.get("codec_name", ""), "width": int(s.get("width") or 0),
                     "height": int(s.get("height") or 0), "pix_fmt": s.get("pix_fmt", ""),
                     "sar": s.get("sample_aspect_ratio"), "fps": int(num) / int(den) if int(den or 0) else 0.0,
-                    "rotation": any(d.get("rotation") for d in s.get("side_data_list", []))}
+                    "rotation": next((int(d["rotation"]) for d in s.get("side_data_list", []) if d.get("rotation")),
+                                     0)}
             dur = j.get("format", {}).get("duration")
             info["duration"] = round(float(dur), 2) if dur not in (None, "N/A") else None
         except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
@@ -624,15 +672,21 @@ class Media:
             raise MediaError(r.stderr.strip()[-500:] or f"ffmpeg exit {r.returncode}")
 
     @staticmethod
-    def _fill(fmt):
-        # the centre crop comes first: scaling a portrait frame to the full width before cropping would build a
-        # 1920x3413 intermediate frame
-        return (f"crop='min(iw,ih*{WIDTH}/{HEIGHT})':'min(ih,iw*{HEIGHT}/{WIDTH})',"
-                f"scale={WIDTH}:{HEIGHT}:flags=bicubic,setsar=1,format={fmt}")
+    def _frame(fmt, crop=None):
+        """The filters to 1920x720: the crop frame (x, y, w, h of the frame as it is displayed: ffmpeg rotates it
+        first, like a browser) or the largest centred 8:3 one, then the scale."""
+        # the crop comes first: scaling a portrait frame to the full width before cropping would build a 1920x3413
+        # intermediate frame
+        if crop:
+            x, y, w, h = crop
+            cut = f"crop={w}:{h}:{x}:{y}"
+        else:
+            cut = f"crop='min(iw,ih*{WIDTH}/{HEIGHT})':'min(ih,iw*{HEIGHT}/{WIDTH})'"
+        return f"{cut},scale={WIDTH}:{HEIGHT}:flags=bicubic,setsar=1,format={fmt}"
 
-    def video(self, src, demuxer, dst):
+    def video(self, src, demuxer, dst, crop=None):
         self._ffmpeg([*self._input(src, demuxer, "video"), "-map", "0:V:0", "-an", "-sn", "-dn",
-                      "-map_metadata", "-1", "-map_chapters", "-1", "-vf", self._fill("yuv420p"),
+                      "-map_metadata", "-1", "-map_chapters", "-1", "-vf", self._frame("yuv420p", crop),
                       "-fpsmax", "30", "-t", str(self.cfg.max_duration),
                       "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-profile:v", "high",
                       # a short lookahead keeps x264 near 100 MB at 1920x720 (30 frames take ~200 MB)
@@ -645,11 +699,11 @@ class Media:
                       "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", "-fflags", "+bitexact",
                       "-f", "mp4", f"file:{dst}"])
 
-    def image(self, src, demuxer, dst):
+    def image(self, src, demuxer, dst, crop=None):
         png = dst.suffix == ".png"
         codec = ["-c:v", "png"] if png else ["-c:v", "mjpeg", "-q:v", "2"]
         self._ffmpeg([*self._input(src, demuxer, "image"), "-map", "0:V:0", "-frames:v", "1",
-                      "-map_metadata", "-1", "-vf", self._fill("rgb24" if png else "yuvj420p"), *codec,
+                      "-map_metadata", "-1", "-vf", self._frame("rgb24" if png else "yuvj420p", crop), *codec,
                       "-fflags", "+bitexact", "-flags:v", "+bitexact", "-f", "image2", "-update", "1",
                       f"file:{dst}"])
 
@@ -833,6 +887,13 @@ class App:
         w, h = info["width"], info["height"]
         if w < 16 or h < 16:
             raise ApiError(415, "unsupported_type", "Не удалось прочитать размер кадра")
+        # width and height from here on are the frame as it is displayed: ffmpeg and browsers turn a video by its
+        # rotation and a JPEG by its EXIF orientation (5-8 swap the sides)
+        if kind == "video":
+            turned = info["rotation"] % 180 != 0
+        else:
+            with open(path, "rb") as f:
+                turned = demuxer == "jpeg_pipe" and jpeg_orientation(f.read(MiB)) >= 5
         if kind == "video":
             if info["codec"] not in VIDEO_CODECS:
                 raise ApiError(415, "unsupported_type", f"Видеокодек {info['codec']} не поддерживается")
@@ -850,6 +911,8 @@ class App:
             if max(w, h) > self.cfg.max_image_side or w * h > self.cfg.max_image_pixels:
                 raise ApiError(413, "too_large", "Слишком большая картинка")
             info["duration"] = None
+        if turned:
+            info["width"], info["height"] = h, w
         return info
 
     def upload(self, query, headers, read, ip):
@@ -863,18 +926,20 @@ class App:
             if t in known and t not in tags:
                 tags.append(t)
         fields = {"title": title, "description": "", "tags": tags}
-        return self._accept(headers, read, client, ip, fields, clean_name(query.get("name")), "pending")
+        return self._accept(headers, read, client, ip, fields, clean_name(query.get("name")), query.get("crop"),
+                            "pending")
 
     def admin_upload(self, query, headers, read):
         """Upload from the moderation page: approved at once, goes to processing like an approved upload."""
         tags = [t.strip() for t in (query.get("tags") or "").split(",") if t.strip()]
         fields = self.admin_fields({"title": query.get("title") or "", "description": query.get("description") or "",
                                     "tags": tags}, partial=False)
-        out = self._accept(headers, read, "", "", fields, clean_name(query.get("name")), "processing")
+        out = self._accept(headers, read, "", "", fields, clean_name(query.get("name")), query.get("crop"),
+                           "processing")
         self.jobs.put(out["id"])
         return out
 
-    def _accept(self, headers, read, client, ip, fields, name, status):
+    def _accept(self, headers, read, client, ip, fields, name, crop, status):
         if headers.get("Transfer-Encoding"):
             raise ApiError(411, "length_required", "Нужен Content-Length")
         if headers.get("Content-Length") is None:
@@ -896,13 +961,13 @@ class App:
         try:
             self.reserve(client, ip, size)
             try:
-                return self._receive(client, ip, fields, name, kind, demuxer, ext, size, read, status)
+                return self._receive(client, ip, fields, name, crop, kind, demuxer, ext, size, read, status)
             finally:
                 self.release(client, ip, size)
         finally:
             self.slots.release()
 
-    def _receive(self, client, ip, fields, name, kind, demuxer, ext, size, read, status):
+    def _receive(self, client, ip, fields, name, crop, kind, demuxer, ext, size, read, status):
         upload_id = f"up-{secrets.token_hex(8)}"
         part = self.incoming / f"{upload_id}.part"
         dst = self.incoming / f"{upload_id}.{ext}"
@@ -919,6 +984,7 @@ class App:
                     left -= len(block)
             digest = h.hexdigest()
             info = self.check_media(part, kind, demuxer)
+            crop = parse_crop(crop, info["width"], info["height"])
             with self.lock, self.store.tx() as db:
                 dup = db.execute("SELECT 1 FROM uploads WHERE sha256 = ? AND status IN ('pending', 'processing', "
                                  "'approved')", (digest,)).fetchone()
@@ -929,11 +995,11 @@ class App:
                 os.chmod(part, 0o644)
                 os.replace(part, dst)
                 db.execute("INSERT INTO uploads (id, client, ip, title, description, tags, name, type, demuxer, ext, "
-                           "size, sha256, width, height, duration, status, created, updated) "
-                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           "size, sha256, width, height, duration, crop, status, created, updated) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                            (upload_id, client, ip, fields["title"], fields["description"], json.dumps(fields["tags"]),
                             name, kind, demuxer, ext, size, digest, info["width"], info["height"], info["duration"],
-                            status, now, now))
+                            json.dumps(crop) if crop else "", status, now, now))
         except BaseException:
             unlink(part)
             unlink(dst)
@@ -970,7 +1036,8 @@ class App:
             u = self.public_upload(r)
             u.update({"client": r["client"], "ip": r["ip"], "name": r["name"], "size": r["size"], "width": r["width"],
                       "height": r["height"], "duration": r["duration"], "tags": json.loads(r["tags"]),
-                      "description": r["description"], "error": r["error"], "item": r["item"]})
+                      "description": r["description"], "error": r["error"], "item": r["item"],
+                      "crop": json.loads(r["crop"]) if r["crop"] else None})
             if r["status"] == "pending":
                 u["file"] = f"incoming/{r['id']}.{r['ext']}"
             out.append(u)
@@ -1249,26 +1316,27 @@ class App:
             if not self.store.one("SELECT 1 FROM items WHERE id = ?", (item_id,)):
                 return item_id
 
-    def _make_video(self, src, row, out):
-        """Remux of a video that fits (video_fits), checked by decoding every frame; a transcode otherwise."""
-        if video_fits(self.media.probe(src, row["demuxer"])):
+    def _make_video(self, src, row, out, crop):
+        """Remux of a video that fits (video_fits) and has no crop frame, checked by decoding every frame; a
+        transcode otherwise."""
+        if not crop and video_fits(self.media.probe(src, row["demuxer"])):
             self.media.remux(src, row["demuxer"], out)
             self.media.decode(out, "mov", "video")
             return "remux"
-        self.media.video(src, row["demuxer"], out)
+        self.media.video(src, row["demuxer"], out, crop)
         return "transcode"
 
-    def _make_image(self, src, row, out, demuxer):
-        """A 1920x720 PNG or JPEG without its metadata (clean_png, clean_jpeg), checked by decoding; a transcode
-        otherwise."""
-        clean = CLEAN_IMAGE.get(row["demuxer"])
+    def _make_image(self, src, row, out, demuxer, crop):
+        """A 1920x720 PNG or JPEG without a crop frame keeps its compressed data and loses its metadata (clean_png,
+        clean_jpeg), checked by decoding; a transcode otherwise."""
+        clean = None if crop else CLEAN_IMAGE.get(row["demuxer"])
         data = clean(src.read_bytes()) if clean else None
         if data is not None:
             with open(out, "xb") as f:
                 f.write(data)
             self.media.decode(out, demuxer, "image")
             return "kept"
-        self.media.image(src, row["demuxer"], out)
+        self.media.image(src, row["demuxer"], out, crop)
         return "transcode"
 
     def process(self, upload_id):
@@ -1276,6 +1344,7 @@ class App:
         if not row or row["status"] != "processing":
             return
         src = self.incoming / f"{upload_id}.{row['ext']}"
+        crop = json.loads(row["crop"]) if row["crop"] else None
         item_id = self.new_item_id()
         out_ext = "mp4" if row["type"] == "video" else ("png" if row["ext"] == "png" else "jpg")
         tmp = self.work / item_id
@@ -1284,13 +1353,13 @@ class App:
         poster_dst = self.posters / f"{item_id}.jpg"
         try:
             if row["type"] == "video":
-                how = self._make_video(src, row, out)
+                how = self._make_video(src, row, out, crop)
                 info = self.media.probe(out, "mov")
                 at = min(1.0, (info["duration"] or 0) / 2)
                 self.media.poster(out, "mov", poster, at)
             else:
                 demuxer = "png_pipe" if out_ext == "png" else "jpeg_pipe"
-                how = self._make_image(src, row, out, demuxer)
+                how = self._make_image(src, row, out, demuxer, crop)
                 info = self.media.probe(out, demuxer)
                 info["duration"] = None
                 self.media.poster(out, demuxer, poster)

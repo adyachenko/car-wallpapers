@@ -48,6 +48,21 @@ def packets(path):
     return out.split()
 
 
+def mean_rgb(path, vf=None):
+    """The average colour of the first frame (after the vf filters) as (r, g, b)."""
+    chain = (vf + "," if vf else "") + "scale=1:1:flags=area"
+    out = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1", "-vf", chain, "-f", "rawvideo",
+                          "-pix_fmt", "rgb24", "-"], check=True, capture_output=True).stdout
+    return tuple(out[:3])
+
+
+def halves(size, *out):
+    """Pictures or a 1 s video: the left half red, the right half blue."""
+    w, h = size.split("x")
+    src = f"color=red:s={size}:d=1,drawbox=x={int(w) // 2}:y=0:w={int(w) // 2}:h={h}:color=blue:t=fill"
+    ff("-f", "lavfi", "-i", src, *out)
+
+
 def png_bytes(w=1920, h=720, colour=2, extra=(), seed=0):
     """A pixel-art PNG (8x8 blocks) with only IHDR, IDAT and IEND, plus the extra (type, data) chunks after IHDR."""
     def chunk(kind, data):
@@ -540,6 +555,105 @@ class ApiTest(unittest.TestCase):
                 s = probe(self.app.public / it["file"])["streams"][0]
                 self.assertEqual((s["codec_name"], s["width"], s["height"]),
                                  ("png" if ext == "png" else "mjpeg", 1920, 720))
+
+    # ---------- crop frame ----------
+
+    def upload_crop(self, name, ctype, crop, data=None):
+        q = api.urllib.parse.urlencode({"client": str(uuid.uuid4()), "title": "Рамка", "name": name, "crop": crop})
+        body = data if data is not None else (self.dir / name).read_bytes()
+        return self.req(self.pub, "POST", f"/api/uploads?{q}", body, {"Content-Type": ctype})
+
+    def pending(self, upload_id):
+        _, j = self.admin("GET", "/api/admin/uploads")
+        return next(u for u in j["uploads"] if u["id"] == upload_id)
+
+    def test_crop_frame_is_checked_against_the_displayed_frame(self):
+        shutil.copy(self.media / "a.png", self.dir / "a.png")  # 400x300
+        for crop, why in (("0,0,400,160", "8:3"), ("1,0,400,150", "за кадр"), ("0,151,400,150", "за кадр"),
+                          ("0,0,80,30", "меньше"), ("0,0,400", "crop="), ("-1,0,400,150", "crop=")):
+            st, j = self.upload_crop("a.png", "image/png", crop)
+            self.assertEqual((st, j["error"]), (400, "bad_request"), crop)
+            self.assertIn(why, j["message"], crop)
+        st, j = self.upload_crop("a.png", "image/png", "0,150,400,150")
+        self.assertEqual(st, 201, j)
+        u = self.pending(j["id"])
+        self.assertEqual((u["width"], u["height"], u["crop"]), (400, 300, [0, 150, 400, 150]))
+        # within a pixel of 8:3 passes: the page rounds the frame to whole pixels
+        _, j = self.upload_crop("b.png", "image/png", "0,0,401,150", data=png_bytes(800, 600, seed=3))
+        self.assertEqual(self.pending(j["id"])["crop"], [0, 0, 401, 150])
+        # the whole frame is no crop at all
+        _, j = self.upload_crop("w.png", "image/png", "0,0,480,180", data=png_bytes(480, 180, seed=4))
+        self.assertIsNone(self.pending(j["id"])["crop"])
+        # no crop parameter: centre crop later
+        _, j = self.upload_crop("n.png", "image/png", "", data=png_bytes(800, 600, seed=5))
+        self.assertIsNone(self.pending(j["id"])["crop"])
+
+    def test_crop_frame_of_a_turned_video_and_jpeg(self):
+        ff("-f", "lavfi", "-i", "testsrc=size=400x300:rate=10", "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+           str(self.dir / "flat.mp4"))
+        ff("-display_rotation", "90", "-i", str(self.dir / "flat.mp4"), "-c", "copy", str(self.dir / "turned.mp4"))
+        st, j = self.upload_crop("turned.mp4", "video/mp4", "0,0,400,150")
+        self.assertEqual((st, j["error"]), (400, "bad_request"))  # 400 wide does not fit the turned 300x400
+        st, j = self.upload_crop("turned.mp4", "video/mp4", "0,288,300,112")
+        self.assertEqual(st, 201, j)
+        u = self.pending(j["id"])
+        self.assertEqual((u["width"], u["height"], u["crop"]), (300, 400, [0, 288, 300, 112]))
+        rotated = with_jpeg_segments((self.media / "b.jpg").read_bytes(), exif(6))  # 640x480 turned to 480x640
+        st, j = self.upload_crop("r.jpg", "image/jpeg", "0,0,480,180", data=rotated)
+        self.assertEqual(st, 201, j)
+        self.assertEqual((self.pending(j["id"])["width"], self.pending(j["id"])["height"]), (480, 640))
+
+    def test_approved_crop_frame_is_what_is_cut(self):
+        halves("800x600", "-frames:v", "1", str(self.dir / "h.png"))
+        halves("800x600", "-frames:v", "1", "-q:v", "2", str(self.dir / "h.jpg"))
+        for name, ctype, crop, red in (("h.png", "image/png", "0,0,400,150", True),
+                                       ("h.jpg", "image/jpeg", "400,450,400,150", False)):
+            with self.subTest(name=name):
+                st, j = self.upload_crop(name, ctype, crop)
+                self.assertEqual(st, 201, j)
+                row = self.approve(j["id"])
+                self.assertEqual(row["status"], "approved", row)
+                it = next(i for i in self.catalog()["items"] if i["id"] == row["item"])
+                f = self.app.public / it["file"]
+                self.assertEqual(probe(f)["streams"][0]["width"], 1920)
+                r, _, b = mean_rgb(f)
+                self.assertGreater(r if red else b, 200)
+                self.assertLess(b if red else r, 60)
+        # a turned video: the frame is in the displayed (turned) picture, where the halves are top and bottom
+        halves("400x300", "-r", "10", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(self.dir / "hv.mp4"))
+        ff("-display_rotation", "90", "-i", str(self.dir / "hv.mp4"), "-c", "copy", str(self.dir / "hvt.mp4"))
+        top, bottom = (mean_rgb(self.dir / "hvt.mp4", f"crop=300:112:0:{y}") for y in (0, 288))
+        self.assertGreater(max(abs(a - b) for a, b in zip(top, bottom, strict=True)), 150)
+        st, j = self.upload_crop("hvt.mp4", "video/mp4", "0,288,300,112")
+        self.assertEqual(st, 201, j)
+        row = self.approve(j["id"])
+        self.assertEqual(row["status"], "approved", row)
+        it = next(i for i in self.catalog()["items"] if i["id"] == row["item"])
+        got = mean_rgb(self.app.public / it["file"])
+        self.assertLess(max(abs(a - b) for a, b in zip(got, bottom, strict=True)), 40, (got, bottom))
+
+    def test_admin_upload_takes_a_crop_frame(self):
+        halves("800x600", "-frames:v", "1", str(self.dir / "ha.png"))
+        q = api.urllib.parse.urlencode({"title": "С рамкой", "crop": "400,0,400,150"})
+        st, j = self.req(self.adm, "POST", f"/api/admin/uploads?{q}", (self.dir / "ha.png").read_bytes(),
+                         {"Content-Type": "image/png", "Origin": ORIGIN})
+        self.assertEqual(st, 202, j)
+        row = self.wait_status(j["id"])
+        self.assertEqual((row["status"], row["crop"]), ("approved", [400, 0, 400, 150]))
+        it = next(i for i in self.catalog()["items"] if i["id"] == row["item"])
+        r, _, b = mean_rgb(self.app.public / it["file"])
+        self.assertGreater(b, 200)
+        self.assertLess(r, 60)
+
+    def test_old_database_gets_the_crop_column(self):
+        db = self.dir / "old.sqlite"
+        con = sqlite3.connect(db)
+        con.executescript(api.SCHEMA.replace("    crop TEXT NOT NULL DEFAULT '',\n", ""))
+        con.close()
+        for _ in range(2):  # opening it again changes nothing
+            store = api.Store(db)
+            self.assertIn("crop", [r["name"] for r in store.all("PRAGMA table_info(uploads)")])
+            store.db.close()
 
     def test_failed_transcode(self):
         _, j = self.upload("a.png", "image/png")
