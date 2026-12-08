@@ -172,11 +172,14 @@ class ApiTest(unittest.TestCase):
         return json.loads((self.app.public / "catalog.json").read_text())
 
     def wait_status(self, upload_id, statuses=("approved", "failed"), timeout=60):
+        """The upload row once its status is one of statuses; an approved one also waits for its item in
+        catalog.json, which the worker rebuilds after committing the status."""
         end = time.time() + timeout
         while time.time() < end:
             _, j = self.admin("GET", "/api/admin/uploads")
             row = next(u for u in j["uploads"] if u["id"] == upload_id)
-            if row["status"] in statuses:
+            if row["status"] in statuses and (
+                    row["status"] != "approved" or row["item"] in [i["id"] for i in self.catalog()["items"]]):
                 return row
             time.sleep(0.2)
         self.fail(f"{upload_id} stuck in {row['status']}")
@@ -564,9 +567,7 @@ class ApiTest(unittest.TestCase):
         self.assertIsNotNone(it)
         self.assertTrue((self.app.files / f"{row['item']}.png").is_file())
         self.assertTrue((self.app.posters / f"{row['item']}.jpg").is_file())
-        end = time.time() + 5  # the retry comes from the rebuild loop
-        while time.time() < end and row["item"] not in [i["id"] for i in self.catalog()["items"]]:
-            time.sleep(0.1)
+        # approve() waited for the item in catalog.json: the retry came from the rebuild loop
         self.assertIn(row["item"], [i["id"] for i in self.catalog()["items"]])
 
     def test_reject_failed_drops_its_item_row(self):
