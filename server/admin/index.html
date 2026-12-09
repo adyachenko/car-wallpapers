@@ -352,7 +352,7 @@
     const left = el('div'), right = el('div');
     const input = el('input'); input.type = 'file'; input.accept = 'video/mp4,video/quicktime,image/jpeg,image/png,image/webp';
     const prev = el('div');
-    left.append(input, prev, el('div', 'facts', 'Видео mp4/mov до 50 МБ и 60 с, кадр до 1920×1080; картинка jpeg/png/webp до 15 МБ. Другие пропорции, чем 8:3, — окно с рамкой: что в ней, то и попадёт в каталог. H.264 1920×720 и PNG/JPEG 1920×720 попадают в каталог без перекодирования.'));
+    left.append(input, prev, el('div', 'facts', 'Видео mp4/mov до 100 МБ и 5 минут, кадр до 1920×1080; картинка jpeg/png/webp до 15 МБ. Другие пропорции, чем 8:3, — окно с рамкой: что в ней, то и попадёт в каталог. H.264 1920×720 и PNG/JPEG 1920×720 попадают в каталог без перекодирования.'));
     const fieldsBox = el('div');
     const get = fields(fieldsBox, keep.title, keep.description, keep.tags);
     const row = el('div', 'row');

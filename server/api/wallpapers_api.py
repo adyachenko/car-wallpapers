@@ -76,9 +76,9 @@ class Config:
     public_addr: tuple = ("127.0.0.1", 8090)
     admin_addr: tuple = ("127.0.0.1", 8091)
     admin_origins: tuple = ()
-    max_video: int = 50 * MiB
+    max_video: int = 100 * MiB
     max_image: int = 15 * MiB
-    max_duration: float = 60.0
+    max_duration: float = 300.0
     # a video frame in either orientation: the longer side, the shorter side and the area of 1920x1080
     max_video_side: int = 1920
     max_video_short_side: int = 1080
@@ -120,6 +120,12 @@ class MediaError(Exception):
 
 def utcnow():
     return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def seconds_text(sec):
+    """'45 с', '5 мин', '1 мин 30 с'."""
+    m, s = divmod(int(sec), 60)
+    return " ".join(p for p in (f"{m} мин" if m else "", f"{s} с" if s or not m else "") if p)
 
 
 def clean_text(value, maxlen, field, required):
@@ -900,7 +906,7 @@ class App:
             if info["duration"] is None or info["duration"] <= 0:
                 raise ApiError(415, "unsupported_type", "Не удалось прочитать длительность")
             if info["duration"] > self.cfg.max_duration:
-                raise ApiError(413, "too_large", f"Ролик длиннее {int(self.cfg.max_duration)} с")
+                raise ApiError(413, "too_large", f"Ролик длиннее {seconds_text(self.cfg.max_duration)}")
             if (max(w, h) > self.cfg.max_video_side or min(w, h) > self.cfg.max_video_short_side
                     or w * h > self.cfg.max_video_pixels):
                 side, short = self.cfg.max_video_side, self.cfg.max_video_short_side

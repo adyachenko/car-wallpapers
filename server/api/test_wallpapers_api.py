@@ -316,8 +316,8 @@ class ApiTest(unittest.TestCase):
                                       f"Content-Length: {length}\r\n\r\n", shut=True)
 
         # sizes are judged by Content-Length alone; a body within the limit is awaited and then found incomplete
-        self.assertEqual(headers_only("video/mp4", 50 * api.MiB + 1), 413)
-        self.assertEqual(headers_only("video/mp4", 50 * api.MiB), 400)
+        self.assertEqual(headers_only("video/mp4", 100 * api.MiB + 1), 413)
+        self.assertEqual(headers_only("video/mp4", 100 * api.MiB), 400)
         self.assertEqual(headers_only("image/png", 15 * api.MiB + 1), 413)
         self.assertEqual(headers_only("image/png", 15 * api.MiB), 400)
         # a 1920x1080 frame in either orientation, by the longer and by the shorter side
@@ -331,12 +331,14 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(st, want, (w, h, j))
             if want == 413:
                 self.assertEqual((j["error"], j["message"]), ("too_large", "Кадр больше 1920×1080"))
-        for seconds, want in ((59, 201), (61, 413)):
+        for seconds, want in ((299, 201), (301, 413)):
             path = self.dir / f"d{seconds}.mp4"
             ff("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=1", "-t", str(seconds), "-c:v", "libx264",
                "-pix_fmt", "yuv420p", "-preset", "ultrafast", str(path))
             st, j = self.upload(path.name, "video/mp4", data=path.read_bytes())
             self.assertEqual(st, want, (seconds, j))
+            if want == 413:
+                self.assertEqual((j["error"], j["message"]), ("too_large", "Ролик длиннее 5 мин"))
 
     def test_duplicates(self):
         st, j = self.upload("a.png", "image/png")

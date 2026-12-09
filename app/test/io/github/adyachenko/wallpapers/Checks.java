@@ -396,16 +396,16 @@ public final class Checks {
         check("title of emoji counted by characters", Api.titleProblem(repeat("\uD83C\uDF84", 60)) == null);
 
         long mb = 1024 * 1024;
-        check("a video fits", Api.problems("video/mp4", 50 * mb, 60, 1920, 1080).isEmpty()
+        check("a video fits", Api.problems("video/mp4", 100 * mb, 300, 1920, 1080).isEmpty()
                 && Api.problems("video/quicktime", 1, 0, 0, 0).isEmpty()
                 && Api.problems("video/mp4", 1, 1, 1080, 1920).isEmpty()
                 && Api.problems("video/mp4", 1, 1, 1920, 800).isEmpty());
         check("a picture fits", Api.problems("image/jpeg", 15 * mb, 0, 6000, 4000).isEmpty()
                 && Api.problems("image/png", 1, 0, 10000, 2000).isEmpty()
                 && Api.problems("image/webp", 1, 0, 0, 0).isEmpty());
-        check("a big video", Api.problems("video/mp4", 50 * mb + 1, 10, 1920, 1080).size() == 1);
-        check("a long video", Api.problems("video/mp4", mb, 60.5, 1920, 1080).size() == 1);
-        check("a long big video", Api.problems("video/mp4", 51 * mb, 61, 1920, 1080).size() == 2);
+        check("a big video", Api.problems("video/mp4", 100 * mb + 1, 10, 1920, 1080).size() == 1);
+        check("a long video", Api.problems("video/mp4", mb, 300.5, 1920, 1080).size() == 1);
+        check("a long big video", Api.problems("video/mp4", 101 * mb, 301, 1920, 1080).size() == 2);
         check("a video frame too wide", Api.problems("video/mp4", mb, 10, 1921, 1000).size() == 1
                 && Api.problems("video/mp4", mb, 10, 1000, 1921).size() == 1);
         check("a video frame too tall", Api.problems("video/mp4", mb, 10, 1920, 1081).size() == 1
@@ -433,7 +433,7 @@ public final class Checks {
                 .equals(Arrays.asList(v1, p1, v2)));
         check("only pictures", Media.newestFirst(Collections.<Media>emptyList(), Arrays.asList(p1, p2), 10)
                 .equals(Arrays.asList(p1, p2)));
-        check("a long video is not taken", !new Media(3, true, "x.mov", "video/quicktime", 1, 1, 121, 0, 0)
+        check("a long video is not taken", !new Media(3, true, "x.mov", "video/quicktime", 1, 1, 301, 0, 0)
                 .problems().isEmpty());
     }
 

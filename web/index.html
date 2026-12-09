@@ -116,7 +116,7 @@
 <dialog id="up">
   <div class="body">
     <h2>Своя заставка</h2>
-    <p>Ролик mp4 или mov до 50 МБ и 60 секунд или картинка jpeg, png, webp до 15 МБ. Экран магнитолы — 1920×720:
+    <p>Ролик mp4 или mov до 100 МБ и 5 минут или картинка jpeg, png, webp до 15 МБ. Экран магнитолы — 1920×720:
       если у файла другие пропорции, выберете, какую часть оставить. В каталоге заставка появится после проверки.</p>
     <input type="file" id="up-file" accept="video/mp4,video/quicktime,image/jpeg,image/png,image/webp">
     <div id="up-prev"></div>
@@ -167,6 +167,7 @@
   const tagTitle = Object.fromEntries(cat.tags.map(t => [t.id, t.title]));
   const order = new Map(cat.items.map((it, n) => [it.id, n]));
   const mb = (n) => (n / 1048576).toFixed(1).replace('.', ',') + ' МБ';
+  const dur = (sec) => { const s = Math.round(sec); return s < 60 ? `${s} с` : `${Math.floor(s / 60)} мин ${String(s % 60).padStart(2, '0')} с`; };
   const ext = (it) => it.file.split('.').pop().toLowerCase();
   const pixel = (it) => it.tags.includes('pixel-art') ? 'pixel' : '';
   const KINDS = [['all', 'Все'], ['video', 'Живые'], ['image', 'Картинки']];
@@ -220,7 +221,7 @@
   }
 
   function metaLine(it) {
-    return it.type === 'video' ? `${Math.round(it.duration)} с · ${mb(it.size)}` : `${ext(it).toUpperCase()} · ${mb(it.size)}`;
+    return it.type === 'video' ? `${dur(it.duration)} · ${mb(it.size)}` : `${ext(it).toUpperCase()} · ${mb(it.size)}`;
   }
 
   function renderGrid() {
@@ -285,7 +286,8 @@
   $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) $('dlg').close(); });
 
   // ---------- own wallpaper: POST /api/uploads (docs/API.md) ----------
-  const LIMIT_MB = {video: 50, image: 15};
+  const LIMIT_MB = {video: 100, image: 15};
+  const MAX_SECONDS = 300;
   const TYPES = ['video/mp4', 'video/quicktime', 'image/jpeg', 'image/png', 'image/webp'];
   const STATUS = {pending: 'ждёт проверки', processing: 'одобрена, обрабатывается', approved: 'в каталоге',
                   rejected: 'отклонена', failed: 'не удалось обработать'};
@@ -359,7 +361,7 @@
     if (f.size > LIMIT_MB[kind] * 1048576) return refuse(`Файл больше ${LIMIT_MB[kind]} МБ`);
     const info = await WallpaperCrop.pick(f);
     if (info === undefined) { $('up-file').value = ''; return; }
-    if (info.duration > 60) { if (info.url) URL.revokeObjectURL(info.url); return refuse('Ролик длиннее 60 секунд'); }
+    if (info.duration > MAX_SECONDS) { if (info.url) URL.revokeObjectURL(info.url); return refuse('Ролик длиннее 5 минут'); }
     up.file = f; up.info = info;
     if (!$('up-title').value.trim()) $('up-title').value = f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').slice(0, 60);
     upPreview();

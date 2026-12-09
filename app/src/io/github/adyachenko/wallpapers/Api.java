@@ -25,9 +25,9 @@ import java.util.TimeZone;
  * off the main thread.
  */
 final class Api {
-    static final long VIDEO_MAX_BYTES = 50L * 1024 * 1024;
+    static final long VIDEO_MAX_BYTES = 100L * 1024 * 1024;
     static final long IMAGE_MAX_BYTES = 15L * 1024 * 1024;
-    static final double VIDEO_MAX_SECONDS = 60;
+    static final double VIDEO_MAX_SECONDS = 300;
     /** A video frame in either orientation: the longer and the shorter side. */
     static final int VIDEO_MAX_SIDE = 1920;
     static final int VIDEO_MAX_SHORT_SIDE = 1080;
@@ -173,7 +173,7 @@ final class Api {
             out.add("Файл больше " + max / 1024 / 1024 + " МБ");
         }
         if (video && seconds > VIDEO_MAX_SECONDS) {
-            out.add("Видео длиннее " + (int) VIDEO_MAX_SECONDS + " с: сервер не примет, обрежьте ролик");
+            out.add("Видео длиннее " + (int) (VIDEO_MAX_SECONDS / 60) + " мин: сервер не примет, обрежьте ролик");
         }
         boolean big = video
                 ? Math.max(width, height) > VIDEO_MAX_SIDE || Math.min(width, height) > VIDEO_MAX_SHORT_SIDE
