@@ -62,6 +62,16 @@
   .icon:disabled { opacity: .3; cursor: default; }
   .add { margin: 8px 0 0 22px; }
   .add input[type=text] { max-width: 240px; }
+  .tabs { display: flex; gap: 2px; padding: 0 28px; border-bottom: 1px solid var(--line); position: sticky; top: 0;
+          background: var(--bg); z-index: 5; flex-wrap: wrap; }
+  .tabs a { padding: 12px 16px; color: var(--muted); text-decoration: none; font-weight: 600;
+            border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .tabs a.on { color: var(--text); border-bottom-color: var(--accent); }
+  .tabs .n { font-weight: 400; margin-left: 5px; }
+  main > section { padding-top: 20px; }
+  .chip.plus { border-style: dashed; color: var(--muted); min-width: 28px; }
+  .tag-new { background: #0d1426; color: var(--text); border: 1px solid var(--accent); border-radius: 999px;
+             padding: 2px 10px; font: inherit; font-size: 12px; width: 150px; margin: 2px 3px 2px 0; }
   #toast { position: fixed; right: 20px; bottom: 20px; background: var(--panel); border: 1px solid var(--line);
            border-radius: 8px; padding: 10px 14px; max-width: 420px; display: none; }
   #toast.bad { border-color: var(--bad); color: var(--bad); }
@@ -76,15 +86,17 @@
   <a id="catalog" target="_blank" rel="noopener">Каталог</a>
   <script>document.getElementById('catalog').href = 'http://' + location.hostname + '/';</script>
 </header>
+<nav class="tabs">
+  <a href="#pending" data-tab="pending">На проверке<span class="n" id="n-pending"></span></a>
+  <a href="#catalog" data-tab="catalog">Каталог<span class="n" id="n-catalog"></span></a>
+  <a href="#dictionary" data-tab="dictionary">Теги<span class="n" id="n-dictionary"></span></a>
+  <a href="#add" data-tab="add">Загрузить</a>
+</nav>
 <main>
-  <h2>Загрузить в каталог</h2>
-  <div class="panel upload" id="upload"></div>
-  <h2>На проверке</h2>
-  <div class="list" id="queue"></div>
-  <h2>Каталог</h2>
-  <div class="list" id="items"></div>
-  <h2>Теги</h2>
-  <div class="panel" id="tags"></div>
+  <section data-tab="pending"><div class="list" id="queue"></div></section>
+  <section data-tab="catalog"><div class="list" id="items"></div></section>
+  <section data-tab="dictionary"><div class="panel" id="tags"></div></section>
+  <section data-tab="add"><div class="panel upload" id="upload"></div></section>
 </main>
 <div id="toast"></div>
 <script src="crop.js"></script>
@@ -97,6 +109,16 @@
   let meta = {tagGroups: [], tags: []};
   let queued = [];
   let timer = null;
+
+  // one tab at a time; the open one lives in the address (#pending, #catalog, #dictionary, #add)
+  const TABS = ['pending', 'catalog', 'dictionary', 'add'];
+  function showTab() {
+    const tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : TABS[0];
+    document.querySelectorAll('main > section').forEach(s => { s.hidden = s.dataset.tab !== tab; });
+    document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
+  }
+  window.addEventListener('hashchange', showTab);
+  showTab();
 
   function toast(text, kind) {
     const t = $('toast');
@@ -113,23 +135,72 @@
     return j;
   }
 
+  // tag chips by group; "+" at the end of a group adds a tag to the dictionary and marks it here. The page is not
+  // reloaded (what is typed in the cards stays), the new chip appears in every open picker.
+  const pickers = [];
   function tagPicker(selected) {
     const chosen = new Set(selected);
     const box = el('div');
+    const lines = {};
+    const chip = (t) => {
+      const c = el('button', 'chip' + (chosen.has(t.id) ? ' on' : ''), t.title);
+      c.type = 'button';
+      c.onclick = () => { chosen.has(t.id) ? chosen.delete(t.id) : chosen.add(t.id); c.classList.toggle('on'); };
+      return c;
+    };
+    const picker = {
+      box,
+      value: () => meta.tags.map(t => t.id).filter(id => chosen.has(id)),
+      add(t, mine) {
+        if (mine) chosen.add(t.id);
+        const line = lines[t.group];
+        if (line) line.insertBefore(chip(t), line.lastChild);
+      },
+    };
     for (const g of meta.tagGroups) {
-      const tags = meta.tags.filter(t => t.group === g.id);
-      if (!tags.length) continue;
       const line = el('div', 'group');
       line.append(el('b', '', g.title));
-      for (const t of tags) {
-        const c = el('button', 'chip' + (chosen.has(t.id) ? ' on' : ''), t.title);
-        c.type = 'button';
-        c.onclick = () => { chosen.has(t.id) ? chosen.delete(t.id) : chosen.add(t.id); c.classList.toggle('on'); };
-        line.append(c);
-      }
+      meta.tags.filter(t => t.group === g.id).forEach(t => line.append(chip(t)));
+      line.append(newTagButton(g, picker));
+      lines[g.id] = line;
       box.append(line);
     }
-    return {box, value: () => meta.tags.map(t => t.id).filter(id => chosen.has(id))};
+    pickers.push(picker);
+    return picker;
+  }
+
+  function newTagButton(g, picker) {
+    const plus = el('button', 'chip plus', '+');
+    plus.type = 'button';
+    plus.title = `Новый тег в группе «${g.title}»`;
+    plus.onclick = () => {
+      const input = el('input', 'tag-new'); input.type = 'text'; input.maxLength = 40; input.placeholder = 'новый тег, Enter';
+      let busy = false;
+      const back = () => { if (input.isConnected) input.replaceWith(plus); };
+      input.onkeydown = async (e) => {
+        if (e.key === 'Escape') { back(); return; }
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        if (busy || !input.value.trim()) return;
+        busy = true;
+        try {
+          const t = await api('POST', 'api/admin/tags', {title: input.value, group: g.id});
+          meta.tags.push({...t, items: 0});
+          for (let i = pickers.length - 1; i >= 0; i--) {
+            if (!pickers[i].box.isConnected && pickers[i] !== picker) pickers.splice(i, 1);
+            else pickers[i].add(t, pickers[i] === picker);
+          }
+          renderTags();
+          $('n-dictionary').textContent = String(meta.tags.length);
+          toast(`Тег «${t.title}» добавлен в «${g.title}»`, 'ok');
+        } catch (err) { toast(err.message, 'bad'); busy = false; input.focus(); return; }
+        back();
+      };
+      input.onblur = () => { if (!busy && !input.value.trim()) back(); };
+      plus.replaceWith(input);
+      input.focus();
+    };
+    return plus;
   }
 
   function fields(form, title, description, tags) {
@@ -251,6 +322,10 @@
     queued = q.uploads;
     const pending = q.uploads.filter(u => u.status === 'pending').length;
     $('sub').textContent = `на проверке ${pending}, в каталоге ${items.items.length}`;
+    $('n-pending').textContent = q.uploads.length ? String(q.uploads.length) : '';
+    $('n-catalog').textContent = String(items.items.length);
+    $('n-dictionary').textContent = String(items.tags.length);
+    pickers.length = 0;
     renderUpload();
     renderTags();
     const queue = $('queue'); queue.replaceChildren();
