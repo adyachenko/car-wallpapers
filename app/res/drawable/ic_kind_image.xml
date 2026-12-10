@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Pictures": a frame with hills and the sun. Drawn white and tinted to the theme in code (Ui.icon). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M5.5,4.5h13a3,3 0 0,1 3,3v9a3,3 0 0,1 -3,3h-13a3,3 0 0,1 -3,-3v-9a3,3 0 0,1 3,-3z"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+    <path
+        android:pathData="M2.75,16.5l5.25,-5.25 4.5,4.5 2.5,-2.5 6.25,6.25"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M16.5,7.25a1.9,1.9 0 1,0 0.01,0z" />
+</vector>

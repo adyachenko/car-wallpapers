@@ -39,6 +39,11 @@ final class Urls {
         }
     }
 
+    /** The site of a catalog: the folder of its catalog.json, as a browser opens it. */
+    static String site(String catalogUrl) {
+        return resolve(catalogUrl, "./");
+    }
+
     /** Same scheme, host and port. */
     static boolean sameOrigin(String a, String b) {
         try {

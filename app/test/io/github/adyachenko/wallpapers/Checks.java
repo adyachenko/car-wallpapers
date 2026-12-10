@@ -87,6 +87,9 @@ public final class Checks {
         check("same origin", Urls.sameOrigin("https://h/a", "https://H:443/b"));
         check("other port", !Urls.sameOrigin("https://h/a", "https://h:8443/b"));
         check("other scheme", !Urls.sameOrigin("https://h/a", "http://h/b"));
+        check("site of the catalog", Urls.site(BASE).equals("https://wallpapers.example/"));
+        check("site of a catalog in a folder, query dropped",
+                Urls.site("http://10.0.2.2:8765/test/catalog.json?v=2").equals("http://10.0.2.2:8765/test/"));
     }
 
     /** A video; {@code season} goes first among the tags: "winter", "city" or "" for none. */

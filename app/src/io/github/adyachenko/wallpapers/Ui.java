@@ -1,5 +1,9 @@
 package io.github.adyachenko.wallpapers;
 
+import android.content.res.Configuration;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
+import android.util.DisplayMetrics;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -154,6 +158,22 @@ final class Ui {
         }
     }
 
+    /** The width of the screen the sizes are drawn for: the 1920x720 screen of the head unit. */
+    private static final int DESIGN_WIDTH = 1920;
+
+    /**
+     * The density for sizes in pixels of the 1920x720 screen, scaled by the real width of the screen. The density the
+     * system reports is not used: the head unit tells apps 220 dpi for its 160 dpi panel, and everything came out a
+     * third bigger than Scoro UI around it.
+     */
+    static Configuration designDensity(Context c) {
+        Display.Mode mode = c.getApplicationContext().getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getMode();
+        int width = Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight());
+        Configuration over = new Configuration();
+        over.densityDpi = Math.round(DisplayMetrics.DENSITY_DEFAULT * width / (float) DESIGN_WIDTH);
+        return over;
+    }
+
     static int dp(Context c, float v) {
         return Math.round(v * c.getResources().getDisplayMetrics().density);
     }
@@ -292,14 +312,18 @@ final class Ui {
         return b;
     }
 
+    /** The look of a chosen tag chip, a lit toggle and the chosen part of a switch: a light accent fill and edge. */
+    static GradientDrawable chosen(Context c, float radiusDp) {
+        return outlined(c, alpha(colors.accent, 0.24f), colors.accent, radiusDp);
+    }
+
     /** A tag chip of {@code heightDp}: chosen ones in the accent, ones that can do nothing now dim. */
     static void setChip(Context c, TextView chip, boolean on, boolean live, float heightDp) {
         float r = heightDp / 2;
         chip.setEnabled(live);
         setMedium(chip, on);
         chip.setTextColor(on || live ? colors.text : colors.off);
-        GradientDrawable chosen = outlined(c, alpha(colors.accent, 0.24f), colors.accent, r);
-        chip.setBackground(on ? chosen : live ? glass(c, r)
+        chip.setBackground(on ? chosen(c, r) : live ? glass(c, r)
                 : outlined(c, alpha(colors.glass, 0.5f), alpha(colors.stroke, 0.5f), r));
     }
 

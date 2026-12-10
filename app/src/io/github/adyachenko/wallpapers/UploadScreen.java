@@ -83,6 +83,10 @@ final class UploadScreen {
     /** Status, progress and "send"/"cancel" under the scrolled form: always in view while a file is chosen. */
     private final LinearLayout actions;
     private final TextView hint;
+    /** "From a phone": the QR of the catalog site, beside the hint while nothing is chosen. */
+    private final LinearLayout phone;
+    private final FrameLayout phoneCode;
+    private String phoneFor;
     private final TextView done;
     private final TextView fileName;
     private final TextView fileInfo;
@@ -180,6 +184,28 @@ final class UploadScreen {
                 Ui.colors.dim);
         hint.setLineSpacing(0, 1.25f);
         col.addView(hint);
+        phone = new LinearLayout(c);
+        phone.setOrientation(LinearLayout.HORIZONTAL);
+        phone.setGravity(Gravity.CENTER_VERTICAL);
+        phone.setBackground(Ui.outlined(c, Ui.colors.glass, Ui.colors.stroke, Ui.CONTROL));
+        phone.setPadding(dp(14), dp(14), dp(14), dp(14));
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        pl.topMargin = dp(16);
+        col.addView(phone, pl);
+        phoneCode = new FrameLayout(c);
+        phone.addView(phoneCode, new LinearLayout.LayoutParams(dp(150), dp(150)));
+        LinearLayout phoneText = new LinearLayout(c);
+        phoneText.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams ptl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ptl.leftMargin = dp(16);
+        phone.addView(phoneText, ptl);
+        phoneText.addView(Ui.medium(c, "С телефона", 18, Ui.colors.text));
+        TextView phoneAbout = Ui.text(c, "Наведите камеру на код: на сайте каталога можно загрузить заставку прямо "
+                + "с телефона.", 15, Ui.colors.dim);
+        phoneAbout.setLineSpacing(0, 1.2f);
+        phoneAbout.setPadding(0, dp(6), 0, 0);
+        phoneText.addView(phoneAbout);
 
         form = new LinearLayout(c);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -475,6 +501,14 @@ final class UploadScreen {
     private void render() {
         adapter.notifyDataSetChanged();
         hint.setVisibility(chosen == null ? View.VISIBLE : View.GONE);
+        phone.setVisibility(chosen == null ? View.VISIBLE : View.GONE);
+        String site = Qr.site(c);
+        if (chosen == null && !site.equals(phoneFor)) {
+            phoneCode.removeAllViews();
+            phoneCode.addView(Qr.view(c, site), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            phoneFor = site;
+        }
         form.setVisibility(chosen == null ? View.GONE : View.VISIBLE);
         actions.setVisibility(chosen == null ? View.GONE : View.VISIBLE);
         renderTags();

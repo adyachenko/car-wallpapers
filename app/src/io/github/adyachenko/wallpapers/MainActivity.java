@@ -38,10 +38,13 @@ import java.util.concurrent.Executors;
 
 /**
  * One screen for the head unit (window 1760x670) in the look of Scoro UI: frosted panels over its blurred background.
- * The left panel holds every control: the switches "Все | Скачанные" and "Все | Живые | Картинки" on top, the tag chips
- * by group under them (several chosen: wallpapers with all of them), "reset the tags", and at the bottom the order of
- * the grid, "upload" and "settings". The posters take the rest, with the banner over them when there is something to
- * say. A tap on a poster opens its {@link Card}; {@link Settings} and {@link UploadScreen} lie over the grid too. The
+ * The left panel, the whole height: the heading "Теги" with, while tags are chosen, their number and "reset the tags",
+ * and under it the tag chips by group (several chosen: wallpapers with all of them). The toolbar over the grid:
+ * "only downloaded" (a toggle that stays lit) and the switch of the type (all, live, pictures) on the left; the order
+ * of the grid, "update the catalog", the QR of the catalog site, "upload" and "settings" on the right. Sizes are
+ * pixels of the 1920x720 screen ({@link Ui#designDensity}). The posters take the rest, with the banner over them when there is something to
+ * say. A tap on a poster opens its {@link Card}; {@link Settings}, {@link UploadScreen} and {@link SiteQr} lie over
+ * the grid too. The catalog is read anew, quietly, every time the screen comes to the front. The
  * screen is made anew when Scoro UI turns day or night.
  */
 public final class MainActivity extends Activity implements Settings.Listener {
@@ -86,6 +89,8 @@ public final class MainActivity extends Activity implements Settings.Listener {
     private Catalog catalog;
     private String problem = "";
     private boolean loading;
+    /** The catalog is being read on opening the screen: no "updating" in the banner, the grid changes when it comes. */
+    private boolean quiet;
     private String tab = TAB_ALL;
     /** Null: videos and pictures. */
     private Catalog.Type kind;
@@ -98,7 +103,7 @@ public final class MainActivity extends Activity implements Settings.Listener {
     private boolean remaking;
 
     private Backdrop backdrop;
-    private LinearLayout segment;
+    private ImageView localButton;
     private LinearLayout kinds;
     private LinearLayout banner;
     private TextView bannerText;
@@ -112,6 +117,12 @@ public final class MainActivity extends Activity implements Settings.Listener {
     private Card card;
     private Settings settings;
     private UploadScreen upload;
+    private SiteQr siteQr;
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(base.createConfigurationContext(Ui.designDensity(base)));
+    }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -133,34 +144,50 @@ public final class MainActivity extends Activity implements Settings.Listener {
         LinearLayout side = new LinearLayout(this);
         side.setOrientation(LinearLayout.VERTICAL);
         side.setBackground(Ui.panel(this));
-        side.setPadding(dp(14), dp(14), dp(14), dp(14));
+        side.setPadding(dp(14), 0, dp(14), dp(14));
         body.addView(side, new LinearLayout.LayoutParams(dp(330), ViewGroup.LayoutParams.MATCH_PARENT));
-        segment = segment();
-        side.addView(segment, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(Ui.HEIGHT)));
-        kinds = segment();
-        side.addView(kinds, below(ViewGroup.LayoutParams.MATCH_PARENT, dp(Ui.HEIGHT), 12));
-        ScrollView tagScroll = new ScrollView(this);
-        tagScroll.setVerticalScrollBarEnabled(false);
-        tagScroll.setVerticalFadingEdgeEnabled(true);
-        tagScroll.setFadingEdgeLength(dp(48));
-        tagColumn = new LinearLayout(this);
-        tagColumn.setOrientation(LinearLayout.VERTICAL);
-        tagColumn.setPadding(0, 0, 0, dp(8));
-        tagScroll.addView(tagColumn);
-        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        tl.topMargin = dp(4);
-        side.addView(tagScroll, tl);
-        reset = Ui.medium(this, "✕  Сбросить теги", 15, Ui.colors.accent);
-        reset.setGravity(Gravity.CENTER_VERTICAL);
-        reset.setPadding(dp(4), 0, dp(4), 0);
+        // The heading row is as high as the toolbar and level with it.
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView heading = Ui.heading(this, "Теги");
+        heading.setPadding(dp(2), 0, 0, 0);
+        top.addView(heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        reset = Ui.chip(this, "", 16, CHIP);
+        Ui.setChip(this, reset, true, true, CHIP);
+        reset.setPadding(dp(16), 0, dp(10), 0);
+        reset.setCompoundDrawablesWithIntrinsicBounds(null, null, Ui.icon(this, R.drawable.ic_close, Ui.colors.text),
+                null);
+        reset.setCompoundDrawablePadding(dp(6));
         reset.setVisibility(View.GONE);
         reset.setOnClickListener(v -> {
             selected.clear();
             render();
         });
-        side.addView(reset, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
-        LinearLayout tools = new LinearLayout(this);
-        tools.setOrientation(LinearLayout.HORIZONTAL);
+        top.addView(reset, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(CHIP)));
+        side.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(Ui.HEIGHT)));
+
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        rl.leftMargin = dp(GAP);
+        body.addView(right, rl);
+        LinearLayout filters = new LinearLayout(this);
+        filters.setOrientation(LinearLayout.HORIZONTAL);
+        filters.setGravity(Gravity.CENTER_VERTICAL);
+        localButton = Ui.iconButton(this, R.drawable.ic_download, "Только скачанные");
+        localButton.setTooltipText("Только скачанные");
+        localButton.setOnClickListener(v -> {
+            tab = tab.equals(TAB_LOCAL) ? TAB_ALL : TAB_LOCAL;
+            grid.setSelection(0);
+            render();
+        });
+        filters.addView(localButton, new LinearLayout.LayoutParams(dp(Ui.HEIGHT), dp(Ui.HEIGHT)));
+        kinds = segment();
+        LinearLayout.LayoutParams kl = new LinearLayout.LayoutParams(dp(3 * 64), dp(Ui.HEIGHT));
+        kl.leftMargin = dp(10);
+        filters.addView(kinds, kl);
+        filters.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         sortButton = Ui.button(this, "", Ui.Kind.GLASS);
         sortButton.setGravity(Gravity.CENTER);
         sortButton.setCompoundDrawablePadding(dp(10));
@@ -172,16 +199,25 @@ public final class MainActivity extends Activity implements Settings.Listener {
             grid.setSelection(0);
             render();
         });
-        tools.addView(sortButton, new LinearLayout.LayoutParams(0, dp(Ui.HEIGHT), 1f));
-        tools.addView(tool(R.drawable.ic_upload, "Загрузить свою заставку", v -> openUpload()));
-        tools.addView(tool(R.drawable.ic_settings, "Настройки", v -> openSettings()));
-        side.addView(tools, below(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 4));
+        filters.addView(sortButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(Ui.HEIGHT)));
+        filters.addView(refreshButton());
+        filters.addView(tool(R.drawable.ic_qr, "Сайт каталога: QR-код для телефона", v -> siteQr.show()));
+        filters.addView(tool(R.drawable.ic_upload, "Загрузить свою заставку", v -> openUpload()));
+        filters.addView(tool(R.drawable.ic_settings, "Настройки", v -> openSettings()));
+        LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(Ui.HEIGHT));
+        fl.bottomMargin = dp(12);
+        right.addView(filters, fl);
 
-        LinearLayout right = new LinearLayout(this);
-        right.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        rl.leftMargin = dp(GAP);
-        body.addView(right, rl);
+        ScrollView tagScroll = new ScrollView(this);
+        tagScroll.setVerticalScrollBarEnabled(false);
+        tagScroll.setVerticalFadingEdgeEnabled(true);
+        tagScroll.setFadingEdgeLength(dp(24));
+        tagColumn = new LinearLayout(this);
+        tagColumn.setOrientation(LinearLayout.VERTICAL);
+        tagColumn.setPadding(0, 0, 0, dp(8));
+        tagScroll.addView(tagColumn);
+        side.addView(tagScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
         banner = new LinearLayout(this);
         banner.setOrientation(LinearLayout.HORIZONTAL);
         banner.setGravity(Gravity.CENTER_VERTICAL);
@@ -230,7 +266,8 @@ public final class MainActivity extends Activity implements Settings.Listener {
             upload.hide();
             followTheme();
         });
-        for (View overlay : new View[] {card.root, settings.root, upload.root}) {
+        siteQr = new SiteQr(this);
+        for (View overlay : new View[] {card.root, settings.root, upload.root, siteQr.root}) {
             backdrop.attach(overlay);
             root.addView(overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
@@ -252,7 +289,13 @@ public final class MainActivity extends Activity implements Settings.Listener {
                 }
             });
         });
-        load();
+    }
+
+    /** Opening the screen, the first time or back from another app: the catalog is read anew, quietly. */
+    @Override
+    protected void onStart() {
+        super.onStart();
+        load(true);
     }
 
     /** The switches, tags and overlays of the screen before it was made anew for day or night. */
@@ -361,6 +404,8 @@ public final class MainActivity extends Activity implements Settings.Listener {
         if (upload.shown()) {
             upload.back();
             followTheme();
+        } else if (siteQr.shown()) {
+            siteQr.hide();
         } else if (settings.shown()) {
             settings.hide();
         } else if (card.shown()) {
@@ -382,11 +427,15 @@ public final class MainActivity extends Activity implements Settings.Listener {
 
     // ---- catalog ----
 
-    private void load() {
+    /** {@code quietly}: on opening the screen, without "updating" in the banner. */
+    private void load(boolean quietly) {
         if (loading) {
+            quiet &= quietly;
+            render();
             return;
         }
         loading = true;
+        quiet = quietly;
         render();
         worker.execute(() -> {
             CatalogStore.Result r = CatalogStore.load(this);
@@ -458,53 +507,47 @@ public final class MainActivity extends Activity implements Settings.Listener {
         }
     }
 
-    /** Both switches; their counts follow the switch of the type, not the tags. */
+    /** "Only downloaded" lit as a chosen tag when on, and the switch of the type. */
     private void renderTabs() {
-        segment.removeAllViews();
-        Set<String> none = Collections.emptySet();
-        int all = catalog == null ? 0 : catalog.filter(kind, none, null).size();
-        int local = catalog == null ? 0 : catalog.filter(kind, none, Downloads.present()).size();
-        addPart(segment, catalog != null ? "Все · " + all : "Все", tab.equals(TAB_ALL), v -> {
-            tab = TAB_ALL;
-            grid.setSelection(0);
-            render();
-        });
-        addPart(segment, local > 0 ? "Скачанные · " + local : "Скачанные", tab.equals(TAB_LOCAL), v -> {
-            tab = TAB_LOCAL;
-            grid.setSelection(0);
-            render();
-        });
+        boolean on = tab.equals(TAB_LOCAL);
+        localButton.setBackground(on ? Ui.chosen(this, Ui.CONTROL) : Ui.glass(this, Ui.CONTROL));
+        localButton.setImageDrawable(Ui.icon(this, R.drawable.ic_download, Ui.colors.text));
+        int local = catalog == null ? 0 : catalog.filter(kind, Collections.emptySet(), Downloads.present()).size();
+        localButton.setContentDescription((on ? "Показаны только скачанные" : "Только скачанные") + ": " + local);
         kinds.removeAllViews();
-        addKind("Все", null);
-        addKind("Живые", Catalog.Type.VIDEO);
-        addKind("Картинки", Catalog.Type.IMAGE);
+        addKind(R.drawable.ic_kind_all, "Все заставки", null);
+        addKind(R.drawable.ic_kind_video, "Живые обои", Catalog.Type.VIDEO);
+        addKind(R.drawable.ic_kind_image, "Картинки", Catalog.Type.IMAGE);
     }
 
-    private void addKind(String title, Catalog.Type type) {
-        addPart(kinds, title, kind == type, v -> {
+    /** A part of the switch of the type: an icon, the chosen one lit as a chosen tag. */
+    private void addKind(int drawable, String meaning, Catalog.Type type) {
+        boolean on = kind == type;
+        ImageView part = new ImageView(this);
+        part.setImageDrawable(Ui.icon(this, drawable, on ? Ui.colors.text : Ui.colors.dim));
+        part.setScaleType(ImageView.ScaleType.CENTER);
+        part.setContentDescription(meaning);
+        part.setTooltipText(meaning);
+        part.setSelected(on);
+        part.setBackground(on ? Ui.chosen(this, Ui.CONTROL) : Ui.pressable(Ui.round(this, Color.TRANSPARENT, Ui.CONTROL),
+                Ui.round(this, Ui.colors.glassPressed, Ui.CONTROL)));
+        part.setOnClickListener(v -> {
             kind = type;
             grid.setSelection(0);
             render();
         });
+        kinds.addView(part, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
     }
 
-    /** A track of equal parts, as the switches of Scoro UI: the one on filled. */
+    /**
+     * The track of the switch: frosted as the buttons around it, so that the chosen part stands out. No inner gap: the
+     * chosen part is as high as the buttons beside it.
+     */
     private LinearLayout segment() {
         LinearLayout s = new LinearLayout(this);
         s.setOrientation(LinearLayout.HORIZONTAL);
-        s.setPadding(dp(4), dp(4), dp(4), dp(4));
-        s.setBackground(Ui.round(this, Ui.colors.placeholder, Ui.CONTROL));
+        s.setBackground(Ui.outlined(this, Ui.colors.glass, Ui.colors.stroke, Ui.CONTROL));
         return s;
-    }
-
-    private void addPart(LinearLayout into, String title, boolean on, View.OnClickListener click) {
-        TextView t = Ui.medium(this, title, 16, on ? Ui.colors.onFill : Ui.colors.dim);
-        t.setGravity(Gravity.CENTER);
-        t.setSingleLine(true);
-        t.setBackground(on ? Ui.round(this, Ui.colors.fill, 12)
-                : Ui.pressable(Ui.round(this, Color.TRANSPARENT, 12), Ui.round(this, Ui.colors.placeholder, 12)));
-        t.setOnClickListener(click);
-        into.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
     }
 
     private ImageView tool(int drawable, String meaning, View.OnClickListener click) {
@@ -516,15 +559,35 @@ public final class MainActivity extends Activity implements Settings.Listener {
         return b;
     }
 
-    private LinearLayout.LayoutParams below(int width, int height, int topDp) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, height);
-        lp.topMargin = dp(topDp);
-        return lp;
+    /**
+     * "Update the catalog": reads it with the banner. The arrow turns once on a tap, the frosted square stays: on a fast
+     * network the catalog comes before the banner could be seen.
+     */
+    private View refreshButton() {
+        ImageView arrow = new ImageView(this);
+        arrow.setImageDrawable(Ui.icon(this, R.drawable.ic_refresh, Ui.colors.text));
+        arrow.setScaleType(ImageView.ScaleType.CENTER);
+        FrameLayout b = new FrameLayout(this);
+        b.setBackground(Ui.glass(this, Ui.CONTROL));
+        b.setContentDescription("Обновить каталог");
+        b.setTooltipText("Обновить каталог");
+        b.addView(arrow, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        b.setOnClickListener(v -> {
+            arrow.animate().cancel();
+            arrow.setRotation(0);
+            arrow.animate().rotation(360).setDuration(600).start();
+            load(false);
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(Ui.HEIGHT), dp(Ui.HEIGHT));
+        lp.leftMargin = dp(10);
+        b.setLayoutParams(lp);
+        return b;
     }
 
     private void renderBanner() {
         List<String> lines = new ArrayList<>();
-        if (loading && catalog != null) {
+        if (loading && !quiet && catalog != null) {
             lines.add("Обновляем каталог…");
         } else if (!problem.isEmpty()) {
             lines.add(problem);
@@ -571,6 +634,8 @@ public final class MainActivity extends Activity implements Settings.Listener {
     /** Chosen chips in the accent; a chip that would empty the grid dimmed and inert. */
     private void renderChips(Set<String> reachable) {
         reset.setVisibility(selected.isEmpty() ? View.GONE : View.VISIBLE);
+        reset.setText(String.valueOf(selected.size()));
+        reset.setContentDescription("Сбросить теги: выбрано " + selected.size());
         for (int i = 0; i < tagColumn.getChildCount(); i++) {
             View v = tagColumn.getChildAt(i);
             if (!(v instanceof FlowLayout)) {
@@ -627,7 +692,7 @@ public final class MainActivity extends Activity implements Settings.Listener {
 
     @Override
     public void onReloadCatalog() {
-        load();
+        load(false);
         settings.setCatalog(catalog, loading, problem);
     }
 
@@ -640,7 +705,7 @@ public final class MainActivity extends Activity implements Settings.Listener {
 
     @Override
     public void onCatalogUrlChanged() {
-        load();
+        load(false);
         Updater.runAsync(this, Updater.Mode.CHECK);
     }
 
