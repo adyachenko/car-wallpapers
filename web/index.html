@@ -63,7 +63,7 @@
          font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
   .btn.ghost { background: none; color: var(--text); border: 1px solid var(--line); }
   .err { color: #ff8f8f; padding: 28px; }
-  header .up-open { margin-left: auto; align-self: center; }
+  header .actions { margin-left: auto; align-self: center; display: flex; gap: 10px; flex-wrap: wrap; }
   #up { width: min(760px, 94vw); }
   .field { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 4px; }
   #up input[type=text] { width: 100%; background: #0d1426; color: var(--text); border: 1px solid var(--line);
@@ -88,7 +88,11 @@
 <header>
   <h1>Обои для магнитолы</h1>
   <span class="sub" id="sub"></span>
-  <button class="btn ghost up-open" id="up-open">Загрузить свою</button>
+  <div class="actions">
+    <a class="btn ghost" id="app-dl" download hidden
+       title="Для магнитолы на Android со Scoro UI. Ставится из файла один раз, новые версии приложение предлагает само.">Приложение для магнитолы</a>
+    <button class="btn ghost" id="up-open">Загрузить свою</button>
+  </div>
 </header>
 <div class="layout">
   <aside id="filters"></aside>
@@ -138,6 +142,14 @@
 (async () => {
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  // The APK of the app: the link appears only when app/latest.json is there.
+  fetch('app/latest.json', {cache: 'no-cache'}).then(r => r.ok ? r.json() : null).then(app => {
+    if (!app || app.format !== 1 || !app.url) return;
+    const a = $('app-dl');
+    a.href = new URL(app.url, new URL('app/latest.json', location.href)).href;
+    a.textContent = `Приложение для магнитолы · ${app.versionName} · APK`;
+    a.hidden = false;
+  }).catch(() => {});
   let cat;
   try {
     const r = await fetch('catalog.json', {cache: 'no-cache'});
