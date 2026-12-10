@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Handler;
@@ -242,6 +243,8 @@ final class Card {
         videoBox.addView(video, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         VideoView v = video;
+        // The preview is silent: without this VideoView takes the audio focus, and the music of the car stops.
+        v.setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE);
         v.setOnPreparedListener(mp -> {
             mp.setVolume(0f, 0f);
             mp.setLooping(true);
