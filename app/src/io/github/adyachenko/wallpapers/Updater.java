@@ -21,7 +21,9 @@ import java.util.concurrent.Executors;
  * Updates of the app from app/latest.json next to the catalog ({@link UpdateManifest}): the APK into
  * files/update/, checked by size and sha256 from the manifest and by package name and versionCode, then
  * "pm install" through su. The app signature guards the APK itself: pm refuses one signed by another key.
- * The state the screen shows lives in {@link Prefs}.
+ * Opening the screen has a newer APK ready; leaving it installs that, unseen, unless the screen is back by then.
+ * A version that failed its check or install is not tried by itself again. The state the screen shows lives in
+ * {@link Prefs}.
  */
 final class Updater {
     private static final String TAG = "Wallpapers";
@@ -30,10 +32,14 @@ final class Updater {
     private static final String DIR = "update";
 
     enum Mode {
-        /** Look only: the screen opened, "Проверить". */
+        /** Look only: "Проверить", another catalog address. */
         CHECK,
-        /** "Установить". */
+        /** Look, and download and check a newer APK: the screen opened. */
+        PREPARE,
+        /** Everything, now: "Установить". */
         INSTALL,
+        /** Everything, unless the screen is shown again: the screen left. */
+        AUTO,
     }
 
     enum Phase { IDLE, CHECKING, DOWNLOADING, INSTALLING }
@@ -42,6 +48,8 @@ final class Updater {
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile Phase phase = Phase.IDLE;
+    /** The screen is in front: an install by itself would close it under the driver's finger. */
+    private static volatile boolean foreground;
     /** Told on the main thread whenever the state changes; set by the screen while it is shown. */
     private static Runnable listener;
 
@@ -50,6 +58,18 @@ final class Updater {
 
     static Phase phase() {
         return phase;
+    }
+
+    static void setForeground(boolean shown) {
+        foreground = shown;
+    }
+
+    /**
+     * {@code m}, the newer version saved by the last check, failed its check or install: it does not install by
+     * itself.
+     */
+    static boolean stuck(Context c, UpdateManifest m) {
+        return m != null && Prefs.updateFailed(c) == m.versionCode;
     }
 
     /** Main thread only. */
@@ -113,7 +133,7 @@ final class Updater {
             return;
         }
         Prefs.setUpdateAvailable(c, latest + "\n" + text);
-        if (mode == Mode.CHECK) {
+        if (mode == Mode.CHECK || (mode != Mode.INSTALL && Prefs.updateFailed(c) == m.versionCode)) {
             return;
         }
 
@@ -128,7 +148,11 @@ final class Updater {
         String bad = verify(c, m, apk);
         if (bad != null) {
             apk.delete();
+            Prefs.setUpdateFailed(c, m.versionCode);
             Prefs.setUpdateError(c, "Обновление не прошло проверку: " + bad);
+            return;
+        }
+        if (mode == Mode.PREPARE || (mode == Mode.AUTO && foreground)) {
             return;
         }
 
@@ -140,6 +164,7 @@ final class Updater {
         if (r.ok() && r.out.contains("Success")) {
             return;
         }
+        Prefs.setUpdateFailed(c, m.versionCode);
         Prefs.setUpdateError(c, "Не удалось установить обновление: " + r.error());
     }
 

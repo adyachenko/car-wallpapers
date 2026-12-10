@@ -436,6 +436,9 @@ final class Settings {
         } else if (available != null) {
             s.append("Доступна версия ").append(available.versionName).append(" (")
                     .append(Ui.size(available.size)).append(")");
+            if (!Updater.stuck(c, available)) {
+                s.append(": встанет сама, когда вы выйдете из приложения");
+            }
             if (!available.notes.isEmpty()) {
                 s.append("\nЧто нового:\n").append(available.notes);
             }

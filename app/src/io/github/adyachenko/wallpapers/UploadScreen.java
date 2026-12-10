@@ -294,6 +294,10 @@ final class UploadScreen {
         return Ui.dp(c, v);
     }
 
+    boolean sending() {
+        return sending;
+    }
+
     boolean shown() {
         return root.getVisibility() == View.VISIBLE;
     }

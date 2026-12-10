@@ -22,6 +22,7 @@ final class Prefs {
     private static final String UPDATE_CHECKED = "update_checked";
     private static final String UPDATE_AVAILABLE = "update_available";
     private static final String UPDATE_ERROR = "update_error";
+    private static final String UPDATE_FAILED = "update_failed";
     private static final String OLD_FOLDERS_MOVED = "old_folders_moved";
 
     private Prefs() {
@@ -124,5 +125,14 @@ final class Prefs {
 
     static void setUpdateError(Context c, String text) {
         p(c).edit().putString(UPDATE_ERROR, text).apply();
+    }
+
+    /** versionCode of the last version that failed its check or install; 0 none. */
+    static long updateFailed(Context c) {
+        return p(c).getLong(UPDATE_FAILED, 0);
+    }
+
+    static void setUpdateFailed(Context c, long versionCode) {
+        p(c).edit().putLong(UPDATE_FAILED, versionCode).apply();
     }
 }

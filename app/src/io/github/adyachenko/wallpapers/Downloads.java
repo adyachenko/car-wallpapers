@@ -144,6 +144,11 @@ final class Downloads {
         return applying.contains(id);
     }
 
+    /** A wallpaper is downloading or being set: ending the process now would break it. */
+    static boolean busy() {
+        return !active.isEmpty() || !applying.isEmpty();
+    }
+
     // ---- actions (main thread) ----
 
     /**

@@ -44,7 +44,8 @@ import java.util.concurrent.Executors;
  * of the grid, "update the catalog", the QR of the catalog site, "upload" and "settings" on the right. Sizes are
  * pixels of the 1920x720 screen ({@link Ui#designDensity}). The posters take the rest, with the banner over them when there is something to
  * say. A tap on a poster opens its {@link Card}; {@link Settings}, {@link UploadScreen} and {@link SiteQr} lie over
- * the grid too. The catalog is read anew, quietly, every time the screen comes to the front. The
+ * the grid too. The catalog is read anew, quietly, every time the screen comes to the front; a newer version of the
+ * app is made ready then and installs when the screen is left ({@link Updater}). The
  * screen is made anew when Scoro UI turns day or night.
  */
 public final class MainActivity extends Activity implements Settings.Listener {
@@ -233,7 +234,7 @@ public final class MainActivity extends Activity implements Settings.Listener {
         bannerGo = Ui.medium(this, "Открыть настройки", 15, Ui.colors.accent);
         banner.addView(bannerGo);
         banner.setOnClickListener(v -> {
-            if (Updater.available(this) != null || (problem.contains("обновите"))) {
+            if (Updater.stuck(this, Updater.available(this)) || problem.contains("обновите")) {
                 openSettings();
             }
         });
@@ -295,7 +296,23 @@ public final class MainActivity extends Activity implements Settings.Listener {
     @Override
     protected void onStart() {
         super.onStart();
+        Updater.setForeground(true);
         load(true);
+    }
+
+    /**
+     * Leaving the screen: a newer version installs now, out of sight; the system ends this process for it. Not while a
+     * wallpaper or an upload is on its way: then on the next leave.
+     */
+    @Override
+    protected void onStop() {
+        Updater.setForeground(false);
+        UpdateManifest up = Updater.available(this);
+        if (!isChangingConfigurations() && up != null && !Updater.stuck(this, up) && !Downloads.busy()
+                && !upload.sending()) {
+            Updater.runAsync(this, Updater.Mode.AUTO);
+        }
+        super.onStop();
     }
 
     /** The switches, tags and overlays of the screen before it was made anew for day or night. */
@@ -349,7 +366,7 @@ public final class MainActivity extends Activity implements Settings.Listener {
         onUpdates();
         if (Updater.phase() == Updater.Phase.IDLE
                 && System.currentTimeMillis() - Prefs.updateChecked(this) > RECHECK_MS) {
-            Updater.runAsync(this, Updater.Mode.CHECK);
+            Updater.runAsync(this, Updater.Mode.PREPARE);
         }
     }
 
@@ -599,11 +616,12 @@ public final class MainActivity extends Activity implements Settings.Listener {
             lines.add("Нет разрешения на память: скачивание в общую папку пойдёт через root");
         }
         UpdateManifest up = Updater.available(this);
-        if (up != null) {
-            lines.add("Вышла новая версия приложения — " + up.versionName);
+        boolean stuck = Updater.stuck(this, up);
+        if (stuck) {
+            lines.add("Новая версия приложения " + up.versionName + " не встала сама");
         }
         bannerText.setText(TextUtils.join("\n", lines));
-        bannerGo.setVisibility(up != null || problem.contains("обновите") ? View.VISIBLE : View.GONE);
+        bannerGo.setVisibility(stuck || problem.contains("обновите") ? View.VISIBLE : View.GONE);
         banner.setVisibility(lines.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
