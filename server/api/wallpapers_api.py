@@ -118,6 +118,10 @@ class MediaError(Exception):
     pass
 
 
+class Interrupted(Exception):
+    """The service is stopping: ffprobe/ffmpeg was ended, and the upload is processed again after the start."""
+
+
 def utcnow():
     return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -610,10 +614,11 @@ class Media:
 
     Every child is first in line for the OOM killer (choom) and has its address space capped (prlimit), so a
     decoder bomb dies alone instead of taking the service down; -max_pixels stops decoders from allocating
-    frames beyond the API limits."""
+    frames beyond the API limits. A child still running when the service stops is ended (Interrupted)."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, stopping):
         self.cfg = cfg
+        self.stopping = stopping
         self.prlimit = shutil.which("prlimit")  # util-linux; absent on macOS, where tests run without caps
         self.choom = shutil.which("choom")
 
@@ -628,11 +633,23 @@ class Media:
             cmd = [self.choom, "-n", "1000", "--", *cmd]
         # glibc reserves 64 MB of address space per thread arena; two arenas keep the cap close to real use
         env = {**os.environ, "MALLOC_ARENA_MAX": "2"}
-        try:
-            return subprocess.run(cmd, check=False, capture_output=True, text=True, errors="replace", timeout=timeout,
-                                  env=env)
-        except subprocess.TimeoutExpired as e:
-            raise MediaError(f"{what} timeout") from e
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+                             env=env)
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                out, err = p.communicate(timeout=0.5)
+                break
+            except subprocess.TimeoutExpired:
+                if self.stopping.is_set() or time.monotonic() > end:
+                    p.kill()
+                    p.communicate()
+                    if self.stopping.is_set():
+                        raise Interrupted(what) from None
+                    raise MediaError(f"{what} timeout") from None
+        if p.returncode and self.stopping.is_set():
+            raise Interrupted(what)  # ended by the stop itself, not by its input
+        return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
     def _input(self, path, demuxer, kind):
         return ["-max_pixels", str(self.pixel_cap(kind)), "-protocol_whitelist", "file",
@@ -742,7 +759,8 @@ class App:
         for f in self.incoming.glob("*.part"):
             unlink(f)
         self.store = Store(self.data / "db.sqlite")
-        self.media = Media(cfg)
+        self.stopping = threading.Event()
+        self.media = Media(cfg, self.stopping)
         self.lock = threading.Lock()  # upload reservations
         self.inflight = {}  # ("client", client) / ("ip", address) -> uploads being received
         self.inflight_count = 0
@@ -753,7 +771,6 @@ class App:
         self.rebuild_cv = threading.Condition()
         self.rebuild_due = None  # "now" | "later" | None
         self.last_build = 0.0
-        self.stopping = threading.Event()
 
     # ---------- catalog ----------
 
@@ -1346,6 +1363,8 @@ class App:
         return "transcode"
 
     def process(self, upload_id):
+        """An upload in processing to an item of the catalog. A failure marks it failed and drops its source; a stop
+        of the service (Interrupted) leaves it in processing with its source, and start() queues it again."""
         row = self.store.one("SELECT * FROM uploads WHERE id = ?", (upload_id,))
         if not row or row["status"] != "processing":
             return
@@ -1357,6 +1376,7 @@ class App:
         tmp.mkdir(mode=0o700)
         out, poster = tmp / f"{item_id}.{out_ext}", tmp / "poster.jpg"
         poster_dst = self.posters / f"{item_id}.jpg"
+        keep_src = False
         try:
             if row["type"] == "video":
                 how = self._make_video(src, row, out, crop)
@@ -1386,14 +1406,19 @@ class App:
                            (item_id, now, upload_id))
             log.info("upload %s -> item %s (%s, %d bytes)", upload_id, item_id, how, size)
         except Exception as e:  # noqa: BLE001 - any failure marks the upload failed instead of killing the worker
-            log.error("upload %s failed: %s", upload_id, e)
             unlink(self.files / out.name)
             unlink(poster_dst)
+            if isinstance(e, Interrupted):
+                log.info("upload %s interrupted by the stop, processed again after the start", upload_id)
+                keep_src = True
+                return
+            log.error("upload %s failed: %s", upload_id, e)
             self.store.run("UPDATE uploads SET status = 'failed', error = ?, updated = ? WHERE id = ?",
                            (str(e)[-500:], utcnow(), upload_id))
             return
         finally:
-            unlink(src)
+            if not keep_src:
+                unlink(src)
             shutil.rmtree(tmp, ignore_errors=True)
         # the item is committed with its files: a failed rebuild is retried, it does not unpublish them
         try:

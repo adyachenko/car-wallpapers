@@ -666,6 +666,44 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(list(self.app.files.iterdir()), [])
         self.assertEqual(self.admin("POST", f"/api/admin/uploads/{j['id']}/reject", {"reason": ""})[0], 200)
 
+    def test_stop_during_processing_keeps_the_upload(self):
+        _, j = self.upload("a.png", "image/png")
+        src = self.app.incoming / f"{j['id']}.png"
+        started = self.dir / "ffmpeg-started"
+        slow = self.dir / "slow-ffmpeg"
+        slow.write_text(f"#!/bin/sh\ntouch {started}\nexec sleep 60\n")
+        slow.chmod(0o755)
+        real, self.app.cfg.ffmpeg = self.app.cfg.ffmpeg, str(slow)
+        st, _ = self.admin("POST", f"/api/admin/uploads/{j['id']}/approve", {"title": "Одобрено", "tags": []})
+        self.assertEqual(st, 202)
+        end = time.time() + 30
+        while not started.exists() and time.time() < end:
+            time.sleep(0.05)
+        self.assertTrue(started.exists())
+        t0 = time.monotonic()
+        self.app.stop()
+        self.assertLess(time.monotonic() - t0, 4)  # ffmpeg was ended, not waited for
+        row = self.app.store.one("SELECT status, error FROM uploads WHERE id = ?", (j["id"],))
+        self.assertEqual((row["status"], row["error"]), ("processing", ""))
+        self.assertTrue(src.is_file())
+        self.assertEqual(list(self.app.files.iterdir()) + list(self.app.posters.iterdir()), [])
+        # the next start processes it
+        self.cfg.ffmpeg = real
+        again = api.App(self.cfg)
+        again.start()
+        try:
+            end = time.time() + 60
+            while time.time() < end:
+                row = again.store.one("SELECT status, item FROM uploads WHERE id = ?", (j["id"],))
+                if row["status"] != "processing":
+                    break
+                time.sleep(0.1)
+            self.assertEqual(row["status"], "approved")
+            self.assertTrue((again.files / f"{row['item']}.png").is_file())
+            self.assertFalse(src.exists())
+        finally:
+            again.stop()
+
     def test_catalog_rebuild_failure_keeps_the_item(self):
         _, j = self.upload("a.png", "image/png")
         real, calls = self.app.build_catalog, []

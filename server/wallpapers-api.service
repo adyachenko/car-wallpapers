@@ -42,6 +42,10 @@ SystemCallErrorNumber=EPERM
 # that child and the service keeps running (OOMPolicy=continue) instead of being stopped by systemd.
 MemoryMax=400M
 OOMPolicy=continue
+# A stop (a deploy restarts the service) sends SIGTERM to the service only: it ends its ffmpeg itself and leaves the
+# upload in processing, to be done again after the start. ffmpeg killed by systemd at the same moment would look like
+# a broken file. Whatever is left when the service has exited gets SIGKILL.
+KillMode=mixed
 CPUWeight=50
 TasksMax=64
 
